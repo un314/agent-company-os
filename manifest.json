@@ -1,8 +1,8 @@
 {
     "version":  1,
-    "generatedAt":  "2026-11-26",
-    "root":  "D:\\github????\\plugins",
-    "note":  "fork ???????;?? clone ????? bootstrap.ps1 ????,????????",
+    "generatedAt":  "2026-11-29",
+    "root":  "D:\\github专用仓库\\plugins",
+    "note":  "fork 为云端完整备份；本地 clone 失败时重跑 bootstrap.ps1 即可续传，已完成的会跳过。",
     "plugins":  [
                     {
                         "name":  "hello-agents",
@@ -11,10 +11,10 @@
                         "fork":  "un314/hello-agents",
                         "commit":  "2a506bc",
                         "type":  "docs",
-                        "desc":  "??????????????????(Jupyter Notebook)",
-                        "run":  "????;? Jupyter ???? notebook ????? Python ???? docs/hello-agents.md",
-                        "cat":  "??",
-                        "local":  "???",
+                        "desc":  "《从零开始构建智能体》教程与配套代码（Jupyter Notebook）",
+                        "run":  "无需安装；用 Jupyter 打开章节 notebook 即可。需要 Python 环境时见 docs/hello-agents.md",
+                        "cat":  "资源",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -24,10 +24,10 @@
                         "fork":  "un314/OpenMausBot",
                         "commit":  "1de1164",
                         "type":  "node",
-                        "desc":  "??????? Bot ??(TypeScript)",
-                        "run":  "npm install \u0026\u0026 npm run dev(??????? package.json)",
-                        "cat":  "?????",
-                        "local":  "???",
+                        "desc":  "带虚拟机的开源 Bot 平台（TypeScript）",
+                        "run":  "npm install \u0026\u0026 npm run dev（具体脚本见仓库 package.json）",
+                        "cat":  "生活与科技",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -37,10 +37,10 @@
                         "fork":  "un314/ziwei-doushu",
                         "commit":  "7922285",
                         "type":  "node",
-                        "desc":  "??????????(Next.js)",
-                        "run":  "npm install \u0026\u0026 npm run dev ? http://localhost:3000",
-                        "cat":  "?????",
-                        "local":  "???",
+                        "desc":  "紫微斗数开源排盘引擎（Next.js）",
+                        "run":  "npm install \u0026\u0026 npm run dev → http://localhost:3000",
+                        "cat":  "生活与科技",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -50,10 +50,10 @@
                         "fork":  "un314/android-ad-cleaner",
                         "commit":  "85e2533",
                         "type":  "python",
-                        "desc":  "? root ?????????????(adb ??)",
+                        "desc":  "免 root 关闭国产安卓系统广告与推送（adb 脚本）",
                         "run":  "py -m venv .venv \u0026\u0026 .venv\\Scripts\\pip install -r requirements.txt",
-                        "cat":  "?????",
-                        "local":  "???",
+                        "cat":  "生活与科技",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -65,10 +65,10 @@
                         "type":  "skill",
                         "skillName":  "agency-agents",
                         "skillSource":  "",
-                        "desc":  "299 ???????,?? 19 ???",
-                        "run":  "??? ~/.trae-cn/skills/agency-agents,????? XX ?????",
+                        "desc":  "299 个专业角色代理，覆盖 19 个部门",
+                        "run":  "已装入 ~/.trae-cn/skills/agency-agents，直接说「用 XX 专家帮我」",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -80,10 +80,10 @@
                         "type":  "python",
                         "skillName":  "scrapling-official",
                         "skillSource":  "agent-skill\\Scrapling-Skill",
-                        "desc":  "??????(??? + ?????)",
+                        "desc":  "网页抓取框架（抗反爬 + 隐身浏览器）",
                         "run":  "pip install scrapling \u0026\u0026 scrapling install",
-                        "cat":  "??",
-                        "local":  "???",
+                        "cat":  "资源",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -94,10 +94,10 @@
                         "commit":  "6db7354",
                         "type":  "skill",
                         "skillName":  "goutoujunshi",
-                        "desc":  "??????:???? ? ???? ? ??????",
-                        "run":  "??? ~/.trae-cn/skills/goutoujunshi",
-                        "cat":  "?????",
-                        "local":  "???",
+                        "desc":  "恋爱军师技能：接住情绪 → 分析关系 → 给可执行策略",
+                        "run":  "已装入 ~/.trae-cn/skills/goutoujunshi",
+                        "cat":  "生活与科技",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -107,10 +107,10 @@
                         "fork":  "un314/AiToEarn",
                         "commit":  "47e5a6f",
                         "type":  "node",
-                        "desc":  "AI ????????????(pnpm monorepo)",
-                        "run":  "pnpm install \u0026\u0026 pnpm dev(? pnpm)",
-                        "cat":  "?????",
-                        "local":  "???",
+                        "desc":  "AI 内容创作与多平台发布平台（pnpm monorepo）",
+                        "run":  "pnpm install \u0026\u0026 pnpm dev（需 pnpm）",
+                        "cat":  "生活与科技",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -120,10 +120,10 @@
                         "fork":  "un314/Y2A-Auto",
                         "commit":  "c5ce9f6",
                         "type":  "python",
-                        "desc":  "YouTube ? AcFun/B? ?????,? AI ?????",
-                        "run":  "py -m venv .venv ?? docs/Y2A-Auto.md ??,?? ffmpeg",
-                        "cat":  "?????",
-                        "local":  "???",
+                        "desc":  "YouTube 到 AcFun/B站 自动化搬运，含 AI 翻译与字幕",
+                        "run":  "py -m venv .venv 后按 docs/Y2A-Auto.md 安装，需要 ffmpeg",
+                        "cat":  "生活与科技",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -133,10 +133,10 @@
                         "fork":  "un314/Mineradio-paused",
                         "commit":  "649c787",
                         "type":  "node",
-                        "desc":  "????????(Electron + Web)",
-                        "run":  "npm install \u0026\u0026 npm start(??? start-mineradio.bat)",
-                        "cat":  "?????",
-                        "local":  "???",
+                        "desc":  "沉浸式音乐播放器（Electron + Web）",
+                        "run":  "npm install \u0026\u0026 npm start（或双击 start-mineradio.bat）",
+                        "cat":  "生活与科技",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -146,10 +146,10 @@
                         "fork":  "un314/taste-skill",
                         "commit":  "f6b7657",
                         "type":  "skill",
-                        "desc":  "??? Agent ????:??????????????",
-                        "run":  "???? SKILL.md ??????? ~/.trae-cn/skills",
+                        "desc":  "让编码 Agent 具备审美：艺术指导、参考图、浏览器自查",
+                        "run":  "克隆后把 SKILL.md 所在目录复制进 ~/.trae-cn/skills",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "已停用",
                         "storage":  "archived"
                     },
                     {
@@ -161,10 +161,10 @@
                         "type":  "skill",
                         "skillName":  "agile-pm-workflow",
                         "skillSource":  "agile-pm-workflow_skill",
-                        "desc":  "?? PM ?????:???? ? PRD ? HTML ?? ? ???",
-                        "run":  "??? ~/.trae-cn/skills/agile-pm-workflow",
+                        "desc":  "敏捷 PM 七步工作流：需求采集 → PRD → HTML 原型 → 流程图",
+                        "run":  "已装入 ~/.trae-cn/skills/agile-pm-workflow",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -175,10 +175,10 @@
                         "commit":  "f8966e6",
                         "type":  "skill",
                         "skillName":  "frontend-design",
-                        "desc":  "??????:??????,????/??/??",
-                        "run":  "??? ~/.trae-cn/skills/frontend-design",
+                        "desc":  "前端设计技能：八个审美锚点，锁定配色/字体/质感",
+                        "run":  "已装入 ~/.trae-cn/skills/frontend-design",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "已停用",
                         "storage":  "archived"
                     },
                     {
@@ -188,10 +188,10 @@
                         "fork":  "un314/ECC",
                         "commit":  "d2ef268",
                         "type":  "skill",
-                        "desc":  "everything-claude-code:?????????????? Agent ???",
-                        "run":  "???? README ??????????",
+                        "desc":  "everything-claude-code：技能、记忆、安全、研究优先的 Agent 增强包",
+                        "run":  "克隆后按 README 选择要装的技能子目录",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -201,10 +201,10 @@
                         "fork":  "un314/anime",
                         "commit":  "01b81be",
                         "type":  "node",
-                        "desc":  "anime.js v4 ????(JS/CSS/SVG/WebGL ?????)",
-                        "run":  "npm install \u0026\u0026 npm run build(??? dist/;?? npm run open:examples)",
-                        "cat":  "??",
-                        "local":  "???",
+                        "desc":  "anime.js v4 动画引擎（JS/CSS/SVG/WebGL 通用动画库）",
+                        "run":  "npm install \u0026\u0026 npm run build（产物在 dist/；示例 npm run open:examples）",
+                        "cat":  "资源",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -214,10 +214,10 @@
                         "fork":  "un314/rea-video",
                         "commit":  "e257f79",
                         "type":  "python",
-                        "desc":  "???????(??/AI ??/????)???????",
-                        "run":  "py -m venv .venv ?? docs/rea-video.md ??",
-                        "cat":  "?????",
-                        "local":  "???",
+                        "desc":  "逐镜头逆向视频（实拍/AI 生成/代码渲染）并给出复刻方案",
+                        "run":  "py -m venv .venv 后按 docs/rea-video.md 安装",
+                        "cat":  "生活与科技",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -227,10 +227,10 @@
                         "fork":  null,
                         "commit":  "d12c281",
                         "type":  "node",
-                        "desc":  "??????(Spec-Driven Development)CLI ????",
+                        "desc":  "规格驱动开发（Spec-Driven Development）CLI 与工作流",
                         "run":  "npm install \u0026\u0026 npx openspec --help",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -240,10 +240,10 @@
                         "fork":  null,
                         "commit":  "a867e16",
                         "type":  "python",
-                        "desc":  "BMAD ?? AI ?????,? 36 ?????????",
-                        "run":  "? README ? npx bmad-method install",
+                        "desc":  "BMAD 敏捷 AI 开发方法论，含 36 个技能与智能体角色",
+                        "run":  "按 README 用 npx bmad-method install",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -253,10 +253,10 @@
                         "fork":  null,
                         "commit":  "22f0b46",
                         "type":  "skill",
-                        "desc":  "15 ???????:?????TDD?????????????????",
-                        "run":  "??? ~/.trae-cn/skills(15 ?)",
+                        "desc":  "15 个工程能力技能：头脑风暴、TDD、系统化调试、并行代理、计划执行等",
+                        "run":  "已装入 ~/.trae-cn/skills（15 个）",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -266,10 +266,10 @@
                         "fork":  null,
                         "commit":  "5dc9490",
                         "type":  "python",
-                        "desc":  "???? AI ??????",
+                        "desc":  "终端里的 AI 结对编程工具",
                         "run":  "py -m venv .venv \u0026\u0026 .venv\\Scripts\\pip install -e .",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -279,10 +279,10 @@
                         "fork":  null,
                         "commit":  "a90fcd5",
                         "type":  "python",
-                        "desc":  "????????????????",
+                        "desc":  "用自然语言描述即可生成完整代码库",
                         "run":  "py -m venv .venv \u0026\u0026 .venv\\Scripts\\pip install -e .",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -292,10 +292,10 @@
                         "fork":  null,
                         "commit":  "979b0a3",
                         "type":  "python",
-                        "desc":  "GitHub ???????????",
-                        "run":  "? README ?? specify CLI",
+                        "desc":  "GitHub 官方规格驱动开发工具包",
+                        "run":  "按 README 安装 specify CLI",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -305,10 +305,10 @@
                         "fork":  null,
                         "commit":  "abc0de7",
                         "type":  "skill",
-                        "desc":  "????????,78 ?????(??/??/??)",
-                        "run":  "???? .claude/agents ????????",
+                        "desc":  "游戏工作室角色包，78 个岗位定义（设计/制作/测试）",
+                        "run":  "按需复制 .claude/agents 下角色到技能目录",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -318,10 +318,10 @@
                         "fork":  null,
                         "commit":  "d7c1d77",
                         "type":  "docs",
-                        "desc":  "????????",
-                        "run":  "???? README",
-                        "cat":  "??",
-                        "local":  "???",
+                        "desc":  "远程工作资源大全",
+                        "run":  "直接阅读 README",
+                        "cat":  "资源",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -331,10 +331,10 @@
                         "fork":  null,
                         "commit":  "1d7089a",
                         "type":  "docs",
-                        "desc":  "Telegram ???????",
-                        "run":  "???? README",
-                        "cat":  "??",
-                        "local":  "???",
+                        "desc":  "Telegram 群组与频道索引",
+                        "run":  "直接阅读 README",
+                        "cat":  "资源",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -344,10 +344,10 @@
                         "fork":  null,
                         "commit":  "8271103",
                         "type":  "docs",
-                        "desc":  "n8n ??????????",
-                        "run":  "?? JSON ? n8n",
-                        "cat":  "??",
-                        "local":  "???",
+                        "desc":  "n8n 自动化工作流模板合集",
+                        "run":  "导入 JSON 到 n8n",
+                        "cat":  "资源",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -357,10 +357,10 @@
                         "fork":  null,
                         "commit":  "b52a1a9",
                         "type":  "docs",
-                        "desc":  "????????",
-                        "run":  "???? README",
-                        "cat":  "??",
-                        "local":  "???",
+                        "desc":  "量化交易资源大全",
+                        "run":  "直接阅读 README",
+                        "cat":  "资源",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -370,10 +370,10 @@
                         "fork":  null,
                         "commit":  "ed22440",
                         "type":  "docs",
-                        "desc":  "???????",
-                        "run":  "???? README",
-                        "cat":  "??",
-                        "local":  "???",
+                        "desc":  "公开数据集索引",
+                        "run":  "直接阅读 README",
+                        "cat":  "资源",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -383,10 +383,10 @@
                         "fork":  null,
                         "commit":  "3bae609",
                         "type":  "app",
-                        "desc":  "Rust ??????????(AI Agent ?)",
-                        "run":  "? Rust ???:cargo build --release",
-                        "cat":  "?????",
-                        "local":  "???",
+                        "desc":  "Rust 编写的隐身浏览器引擎（AI Agent 用）",
+                        "run":  "需 Rust 工具链：cargo build --release",
+                        "cat":  "浏览器引擎",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -396,10 +396,10 @@
                         "fork":  null,
                         "commit":  "a34d699",
                         "type":  "app",
-                        "desc":  "Zig ???????????,?? AI/??",
-                        "run":  "???????? zig build",
-                        "cat":  "?????",
-                        "local":  "???",
+                        "desc":  "Zig 编写的高性能无头浏览器，专为 AI/爬虫",
+                        "run":  "下载官方二进制或 zig build",
+                        "cat":  "浏览器引擎",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -409,10 +409,10 @@
                         "fork":  null,
                         "commit":  "bacaece",
                         "type":  "app",
-                        "desc":  "?? AI Agent ??????? Chromium ???",
-                        "run":  "? README ?????????",
-                        "cat":  "?????",
-                        "local":  "???",
+                        "desc":  "面向 AI Agent 浏览器自动化的 Chromium 发行版",
+                        "run":  "按 README 启动本地浏览器服务",
+                        "cat":  "浏览器引擎",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -422,10 +422,10 @@
                         "fork":  "un314/awesome-design-md",
                         "commit":  "",
                         "type":  "docs",
-                        "cat":  "??",
-                        "desc":  "????? DESIGN.md ????",
-                        "run":  "???? README ??????",
-                        "local":  "???",
+                        "cat":  "资源",
+                        "desc":  "设计系统与 DESIGN.md 范例合集",
+                        "run":  "直接阅读 README 与各设计文档",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -435,10 +435,10 @@
                         "fork":  "un314/build-your-own-x",
                         "commit":  "",
                         "type":  "docs",
-                        "cat":  "??",
-                        "desc":  "?????????????(???/???/?????)",
-                        "run":  "???? README",
-                        "local":  "???",
+                        "cat":  "资源",
+                        "desc":  "从零手写各种技术的教程索引（数据库/编译器/操作系统等）",
+                        "run":  "直接阅读 README",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -448,10 +448,10 @@
                         "fork":  "un314/awesome-selfhosted",
                         "commit":  "",
                         "type":  "docs",
-                        "cat":  "??",
-                        "desc":  "??????????",
-                        "run":  "???? README",
-                        "local":  "???",
+                        "cat":  "资源",
+                        "desc":  "可自托管开源软件大全",
+                        "run":  "直接阅读 README",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -462,9 +462,9 @@
                         "commit":  "",
                         "type":  "docs",
                         "cat":  "AI",
-                        "desc":  "100+ ?????? AI ??????",
-                        "run":  "?????????? README ??",
-                        "local":  "???",
+                        "desc":  "100+ 可直接运行的 AI 应用源码合集",
+                        "run":  "进入对应子目录按各自 README 安装",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -475,9 +475,9 @@
                         "commit":  "",
                         "type":  "skill",
                         "cat":  "AI",
-                        "desc":  "?? Claude Code ???????",
-                        "run":  "? SETUP.md,?? Claude Code ??",
-                        "local":  "???",
+                        "desc":  "基于 Claude Code 的开源求职工具",
+                        "run":  "见 SETUP.md，配合 Claude Code 使用",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -488,9 +488,9 @@
                         "commit":  "",
                         "type":  "python",
                         "cat":  "AI",
-                        "desc":  "??????????",
-                        "run":  "? Docker(?????)???? requirements.txt",
-                        "local":  "???",
+                        "desc":  "多智能体舆情分析系统",
+                        "run":  "需 Docker（本机未安装）或手动装 requirements.txt",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -501,9 +501,9 @@
                         "commit":  "",
                         "type":  "node",
                         "cat":  "AI",
-                        "desc":  "??????????",
-                        "run":  "? Docker ? npm run setup",
-                        "local":  "???",
+                        "desc":  "多智能体内容生成平台",
+                        "run":  "需 Docker 或 npm run setup",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -513,10 +513,10 @@
                         "fork":  "un314/MoneyPrinterTurbo",
                         "commit":  "",
                         "type":  "python",
-                        "cat":  "?????",
-                        "desc":  "???????(??/??/??/??)",
-                        "run":  ".venv ???:.venv\\Scripts\\python -m streamlit run webui.py",
-                        "local":  "???",
+                        "cat":  "生活与科技",
+                        "desc":  "一键生成短视频（文案/素材/配音/字幕）",
+                        "run":  ".venv 已建好：.venv\\Scripts\\python -m streamlit run webui.py",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -527,9 +527,9 @@
                         "commit":  "",
                         "type":  "python",
                         "cat":  "AI",
-                        "desc":  "LingBot Touch:??-???????????",
-                        "run":  "pip install -e . ??? infer.py",
-                        "local":  "???",
+                        "desc":  "LingBot Touch：视觉-触觉多模态模型推理工具",
+                        "run":  "pip install -e . 后运行 infer.py",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -539,10 +539,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "python",
-                        "desc":  "Agentic ??? + RAG ?????,????",
-                        "run":  "docker compose up -d(?? compose,? Docker)",
+                        "desc":  "Agentic 工作流 + RAG 知识库平台，可自托管",
+                        "run":  "docker compose up -d（官方 compose，需 Docker）",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -552,10 +552,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "node",
-                        "desc":  "??? Web ???,?? Ollama ??? OpenAI ????",
+                        "desc":  "多模型 Web 工作台，可接 Ollama 或任意 OpenAI 兼容接口",
                         "run":  "docker run -d -p 3000:8080 open-webui/open-webui",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -565,10 +565,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "go",
-                        "desc":  "????????(DeepSeek / Qwen / GLM / Gemma ?)",
-                        "run":  "????? ollama run qwen3",
+                        "desc":  "本地大模型运行时（DeepSeek / Qwen / GLM / Gemma 等）",
+                        "run":  "装安装包后 ollama run qwen3",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -578,10 +578,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "python",
-                        "desc":  "AI ?????????(? All-Hands-AI/OpenHands)",
-                        "run":  "docker run(????,? Docker)",
+                        "desc":  "AI 驱动的软件开发平台（原 All-Hands-AI/OpenHands）",
+                        "run":  "docker run（官方镜像，需 Docker）",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -591,10 +591,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "go",
-                        "desc":  "?? Agent ?????:?? CodeBuddy / Codex / Claude Code,??????",
+                        "desc":  "编码 Agent 交付流水线：编排 CodeBuddy / Codex / Claude Code，带人工审批门",
                         "run":  "docker compose up -d",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -604,10 +604,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "node",
-                        "desc":  "????????,???????????",
-                        "run":  "pnpm install \u0026\u0026 pnpm dev(??? Key)",
+                        "desc":  "多智能体互动课堂，一键生成沉浸式学习体验",
+                        "run":  "pnpm install \u0026\u0026 pnpm dev（需模型 Key）",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -617,10 +617,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "python",
-                        "desc":  "? Agent ???????????(????????)",
-                        "run":  "?? Claude/Codex ?????",
+                        "desc":  "用 Agent 做软件设计与评审的插件（规格、评审、复查）",
+                        "run":  "装为 Claude/Codex 插件后使用",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -630,10 +630,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "node",
-                        "desc":  "??????? Agent ?????",
+                        "desc":  "模型、工具与子 Agent 的轻量路由",
                         "run":  "npm install \u0026\u0026 npm run build",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -643,10 +643,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "rust",
-                        "desc":  "?????????? Rust,???????????",
+                        "desc":  "把现有应用逐段改写成 Rust，每步用原行为录制做校验",
                         "run":  "cargo install --path .",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -656,10 +656,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "rust",
-                        "desc":  "????????????(????????)",
+                        "desc":  "理解任意软件的实现并复刻（清室逆向重建引擎）",
                         "run":  "cargo build --release",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -669,10 +669,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "node",
-                        "desc":  "??? Agent ?????????,???????????",
-                        "run":  "Node 22+,???? autoloop run",
+                        "desc":  "命令行 Agent 自动接活、自动跟进，拿不准才发卡片找人拍板",
+                        "run":  "Node 22+，一条命令 autoloop run",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -682,10 +682,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "python",
-                        "desc":  "?? computer-use ???(??? computer-use ????,???)",
-                        "run":  "pip install -e .(?????)",
+                        "desc":  "开源 computer-use 智能体（与已装 computer-use 能力重叠，仅登记）",
+                        "run":  "pip install -e .（需图形桌面）",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -695,10 +695,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "skillpack",
-                        "desc":  "ARIS ????????,91 ???(?????????????)",
-                        "run":  "?????????? ~/.trae-cn/skills",
+                        "desc":  "ARIS 科研自动化技能包，91 个技能（选题、实验、审稿、论文写作）",
+                        "run":  "挑需要的子目录复制进 ~/.trae-cn/skills",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -708,10 +708,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "skillpack",
-                        "desc":  "K-Dense ?????,177 ???,????/??/??/????",
-                        "run":  "?????????? ~/.trae-cn/skills",
+                        "desc":  "K-Dense 科学技能库，177 个技能，覆盖生物/化学/医学/药物发现",
+                        "run":  "挑需要的子目录复制进 ~/.trae-cn/skills",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -721,10 +721,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "python",
-                        "desc":  "??????????,? wechat-cli ????????",
-                        "run":  "??? docs,?? wechat-cli ???",
+                        "desc":  "本地优先的微信情报库，含 wechat-cli 与情报库两个技能",
+                        "run":  "见仓库 docs，先跑 wechat-cli 建索引",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -734,10 +734,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "skill",
-                        "desc":  "??:???????????,???????? Skill",
-                        "run":  "??? ~/.trae-cn/skills/nuwa-skill",
+                        "desc":  "女娲：蒸馏任意人物的思维方式，生成可运行的人物 Skill",
+                        "run":  "已装入 ~/.trae-cn/skills/nuwa-skill",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -747,10 +747,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "skill",
-                        "desc":  "???:?? + ??/??,???? SKILL.md",
-                        "run":  "??? ~/.trae-cn/skills/darwin-skill",
+                        "desc":  "达尔文：盲评 + 保留/回滚，自动进化 SKILL.md",
+                        "run":  "已装入 ~/.trae-cn/skills/darwin-skill",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -760,10 +760,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "python",
-                        "desc":  "??????:???????????,????????",
+                        "desc":  "抖音批量下载：视频、图集、合集、音乐，带去重与断点重试",
                         "run":  "pip install -r requirements.txt \u0026\u0026 python run.py",
-                        "cat":  "?????",
-                        "local":  "???",
+                        "cat":  "生活与科技",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -773,10 +773,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "go",
-                        "desc":  "Goink ?? AI ??????:????? + ???? + ??????",
-                        "run":  "?? Release ?????",
-                        "cat":  "?????",
-                        "local":  "???",
+                        "desc":  "Goink 桌面 AI 小说创作助手：对话式写作 + 状态追踪 + 本地语义搜索",
+                        "run":  "下载 Release 可执行文件",
+                        "cat":  "生活与科技",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -786,10 +786,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "app",
-                        "desc":  "?????????,?? GitHub / Codeberg / Forgejo ? Release",
-                        "run":  "?? Android APK",
-                        "cat":  "?????",
-                        "local":  "???",
+                        "desc":  "开源应用商店客户端，聚合 GitHub / Codeberg / Forgejo 的 Release",
+                        "run":  "下载 Android APK",
+                        "cat":  "生活与科技",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -799,10 +799,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "docs",
-                        "desc":  "?? Awesome ??????",
-                        "run":  "???? README",
-                        "cat":  "??",
-                        "local":  "???",
+                        "desc":  "各类 Awesome 清单的总索引",
+                        "run":  "直接阅读 README",
+                        "cat":  "资源",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -812,10 +812,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "docs",
-                        "desc":  "???? API ??(?????)",
-                        "run":  "???? README / APILayer ??",
-                        "cat":  "??",
-                        "local":  "???",
+                        "desc":  "免费公开 API 目录（按领域分类）",
+                        "run":  "直接阅读 README / APILayer 索引",
+                        "cat":  "资源",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -825,10 +825,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "docs",
-                        "desc":  "???????????(SaaS / PaaS / IaaS)",
-                        "run":  "???? README",
-                        "cat":  "??",
-                        "local":  "???",
+                        "desc":  "开发者免费额度服务清单（SaaS / PaaS / IaaS）",
+                        "run":  "直接阅读 README",
+                        "cat":  "资源",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -838,10 +838,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "rust",
-                        "desc":  "Word / PPT / Excel / PDF / EPUB ??? Markdown(Rust ??,? Node/Python ??)",
-                        "run":  "npx anydoc ? pip install anydoc",
-                        "cat":  "??",
-                        "local":  "???",
+                        "desc":  "Word / PPT / Excel / PDF / EPUB 转干净 Markdown（Rust 实现，带 Node/Python 绑定）",
+                        "run":  "npx anydoc 或 pip install anydoc",
+                        "cat":  "资源",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -851,10 +851,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "docs",
-                        "desc":  "Codex ????;??? 40 ??????????,?????",
-                        "run":  "??????????? ~/.trae-cn/skills",
-                        "cat":  "??",
-                        "local":  "???",
+                        "desc":  "Codex 技能合集；其中约 40 个与本机已装技能重复，只取缺失项",
+                        "run":  "挑缺失的技能目录复制进 ~/.trae-cn/skills",
+                        "cat":  "资源",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -864,10 +864,10 @@
                         "fork":  null,
                         "commit":  "4.11.0",
                         "type":  "skill",
-                        "desc":  "?????:??/??/??/??/??/??,????,?????",
-                        "run":  "??? ~/.trae-cn/skills/impeccable(??????????)",
+                        "desc":  "设计主技能：设计/重做/评审/审计/打磨/动效，自带引擎，可截图自检",
+                        "run":  "已装入 ~/.trae-cn/skills/impeccable（首次运行自动下载引擎）",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "已就位",
                         "storage":  "resident"
                     },
                     {
@@ -877,10 +877,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "skill",
-                        "desc":  "Vercel ??????(??????? impeccable)",
-                        "run":  "???;?????,?? git ????",
+                        "desc":  "Vercel 界面规范审查（审计能力已并入 impeccable）",
+                        "run":  "已停用；文件已删除，可从 git 历史恢复",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "已停用",
                         "storage":  "archived"
                     },
                     {
@@ -890,10 +890,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "python",
-                        "desc":  "???????:???/??/??/B?/??/??/???????????(? douyin-downloader ??,??????)",
-                        "run":  "pip install -r requirements.txt;?? config ?? cookie,? python main.py",
-                        "cat":  "?????",
-                        "local":  "???",
+                        "desc":  "多平台内容爬虫：小红书/抖音/快手/B站/微博/贴吧/知乎的笔记、视频与评论（与 douyin-downloader 互补，后者只做下载）",
+                        "run":  "pip install -r requirements.txt；先填 config 里的 cookie，再 python main.py",
+                        "cat":  "生活与科技",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -903,10 +903,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "docs",
-                        "desc":  "AI ?????????,?????????????",
-                        "run":  "???? README ???",
-                        "cat":  "??",
-                        "local":  "???",
+                        "desc":  "AI 副业与变现案例合集，按方向整理的可执行方案清单",
+                        "run":  "直接阅读 README 与目录",
+                        "cat":  "资源",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -916,10 +916,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "python",
-                        "desc":  "????????:????????/??/????,?? 100+ ??,?????????????(Apache-2.0,35.9k?)",
-                        "run":  "? README ?????;???????? checkpoint,?????,????",
+                        "desc":  "非自回归决策引擎：一次前向给出选择/打分/是非判断，支持 100+ 语言，自带按请求选检查点的路由器（Apache-2.0，35.9k★）",
+                        "run":  "按 README 装推理依赖；本地跑需下载对应 checkpoint，显存要求高，建议按需",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -929,10 +929,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "sdk",
-                        "desc":  "Jev ????????:?????,??????? SDK ???(? JevRouter,? LLM ?????Jev ?????????)",
-                        "run":  "?????????;SDK ? JevRouter,????",
+                        "desc":  "Jev 闭源托管决策模型：核心不开源，只登记官方路由 SDK 与周边（如 JevRouter，让 LLM 理解任务、Jev 做带概率的路由决策）",
+                        "run":  "核心模型走托管接口；SDK 见 JevRouter，按需拉取",
                         "cat":  "AI",
-                        "local":  "???",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -942,10 +942,10 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "tool",
-                        "desc":  "iOS 26-27.2 ??????????,?? worse_query ??????(GPL-3.0)",
-                        "run":  "? README ??? iOS ??????;???,???",
-                        "cat":  "?????",
-                        "local":  "???",
+                        "desc":  "iOS 26–27.2 微信聊天记录迁移工具，利用 worse_query 迁移应用数据（GPL-3.0）",
+                        "run":  "按 README 在对应 iOS 版本环境使用；不常驻，按需取",
+                        "cat":  "生活与科技",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
                     },
                     {
@@ -955,11 +955,24 @@
                         "fork":  null,
                         "commit":  "",
                         "type":  "app",
-                        "cat":  "??",
-                        "desc":  "???????????:Shadcn + Vite + Tailwind,??????????????(MIT,17k?)",
-                        "run":  "pnpm install \u0026\u0026 pnpm dev;????,?????",
-                        "local":  "???",
+                        "cat":  "资源",
+                        "desc":  "开箱即用的后台管理模板：Shadcn + Vite + Tailwind，含表格、表单、鉴权与主题切换（MIT，17k★）",
+                        "run":  "pnpm install \u0026\u0026 pnpm dev；按需拉取，本机不常驻",
+                        "local":  "仅登记",
                         "storage":  "ondemand"
+                    },
+                    {
+                        "name":  "xiaodou-invite-watch",
+                        "dir":  "xiaodou-invite-watch",
+                        "upstream":  "FizzEat/xiaodou-invite-watch",
+                        "fork":  null,
+                        "commit":  "",
+                        "type":  "python",
+                        "cat":  "生活与科技",
+                        "desc":  "小豆邀请码候选提醒：读第三方公开 JSON，筛最近 15 分钟、6 位字母数字、标为可能可用的码；已加 Windows Toast 与 Windows 文件锁",
+                        "run":  "D:\\workbench\\bin\\xiaodou-watch.cmd（持续）或 xiaodou-check.cmd（单次）",
+                        "local":  "已就位",
+                        "storage":  "resident"
                     }
                 ]
 }
