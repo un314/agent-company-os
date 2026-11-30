@@ -5,13 +5,14 @@ description: 在 cloud.acctedu.com 银企对账实操题中自动填写银行存
 
 # 银企对账实操题自动完成
 
-目标：把两家子公司的《银行存款余额调节表》8 个金额 + 校验码写入平台并保存成功，最后交付可提交的 UiPath 包（.nupkg）。
+目标：把每家公司（本次是北京宏信旗下 3 家、以往批次是 2 家）的《银行存款余额调节表》8 个金额 + 校验码写入平台并保存成功，最后交付可提交的 UiPath 包（.nupkg）。
 
-## 0. 三条铁律
+## 0. 四条铁律
 
 1. **绝不点「全部重做」「重置单据」**——会清空题目数据并改变账目。
 2. 调节表输入框是 `disabled` 的：**鼠标打不进去，computer-use 的 type_text / set_value 也打不进去**。只能用浏览器 DevTools 协议（CDP）在页面里直接改 DOM。不要在这件事上反复试打字。
 3. 保存前必须先验算平衡：`a1+a2-a3 == a4 == a8 == a5+a6-a7`，两侧调节后余额必须完全相等。
+4. **校验码的提交字段是 `a9`，不是页面上的 `#dzCode`**。`#dzCode` 只是个展示框，写它不影响提交；只写 `#dzCode` 会出现「保存提示操作成功、但做题情况里校验码为空」。详见 §5。
 
 ## 1. 数据包结构（xlsx 三张表，必须吃透）
 
@@ -74,21 +75,36 @@ description: 在 cloud.acctedu.com 银企对账实操题中自动填写银行存
 
 ```
 powershell -ExecutionPolicy Bypass -File scripts\recon.ps1 -Path "<公司>.xlsx"
+powershell -ExecutionPolicy Bypass -File scripts\recon.ps1 -Path "<公司>.xlsx" -JsonFile "<绝对或相对路径>.json"
 ```
 
-输出示例（宸宇）：四行差集明细 + `a1..a4` / `a5..a8` + `BALANCED a4 = a8 = 5810188.73` + `dzCode = f3s...353`。两家都跑一遍，看到两次 BALANCED 再去动页面。
+- 不带 `-JsonFile`：打印四行差集明细 + `a1..a4` / `a5..a8` + `BALANCED` + `dzCode`，给人看。
+- 带 `-JsonFile`：额外写出 `{"company","a1".."a8","code","balanced"}` 单行 JSON（UTF-8 无 BOM），给下一步批量消费；屏幕上只打印 `JSON <路径> company=... balanced=...`。
+- `company` 取自模板 A2 的「开户单位：xxx」，取不到才退回文件名，所以 xlsx 改名不影响匹配。
+- 每家公司都跑一遍，看到每行 `balanced=True`/`BALANCED` 再去动页面；有一家不平时先别碰页面。
 
 自己写解析时的要点：xlsx 就是 zip，读 `xl/sharedStrings.xml`（字符串池）+ `xl/worksheets/sheetN.xml`（数值在 `<v>`，字符串是索引 `<v>` 指向共享池）。PowerShell 用 `System.IO.Compression.ZipFile` 即可。
 
-注意两点：**表顺序不保证**（用「末行有没有 G 列」判断哪张是对账单，别按 sheet1/sheet2 猜）；**PowerShell 脚本里的中文字面量会被编码搞坏**（无 BOM 时按 ANSI 读入），判断「合计/期初」用码点 `[string][char]0x5408 + [char]0x8BA1` 拼字符串，别直接写中文。
+注意三点：**表顺序不保证**（用「末行有没有 G 列」判断哪张是对账单，别按 sheet1/sheet2 猜）；**PowerShell 5.1 会把无 BOM 的脚本按 ANSI 读**，所以 `recon.ps1` 故意写成纯 ASCII，中文标签一律用码点拼（`[string][char]0x5408 + ...`），别在脚本里写中文字面量，也别给函数起 `Rd` 这种名字（会和 `Remove-Item` 别名撞车）；**`-JsonFile` 用绝对路径最稳**，相对路径按 PowerShell 当前目录解析，不是按脚本目录。
 
 ### 1.5 调节表模板与校验码
 
 模板布局：A5 企业日记账余额 / C5 对账单余额（左右两栏）；B6、D6 加项合计；B7:B21 加项逐笔明细；B22、D22 减项合计；B23:B42 减项逐笔明细；A43、C43 调节后余额。
 
-**校验码在 D3**（C3 是文字「校验码：」），25 位字母数字，形如 `f3s3171zs809y3w3149gj353`。**与公司绑定**：本批宸宇末三位 `353`、瀚科末三位 `653`，串用会保存不成功。
+**校验码在模板第 3 行**：C3 是标签「校验码：」，D3 就是那串码。**位数不固定**（本批 24 位，如 `f3s3171zs809y3w3149gj353`；早期批次见过 25 位），所以**千万别按 `Length -eq 25` 去匹配**——那是上一版的写法，在这批数据上直接取空。正确做法：找到 C 列包含「校验码」的行，取同行 D 列。`recon.ps1` 已按此实现（并有 `^[A-Za-z0-9]{20,40}$` 兜底）。
+
+校验码**与公司绑定**：本批定采 `...353`、华茂 `...816`、新城 `...742`，串用保存不会成功。
 
 平台只收 8 个数字 + 校验码，模板里的逐笔明细只是给自己算数/复核用的。
+
+**页面上有两处「校验码」，含义完全不同**：
+
+| id | 性质 | 说明 |
+|---|---|---|
+| `#dzCode` | 只读展示框 | 填了只是让人看着对，**后端保存时不读它** |
+| `a9` | **真正提交的字段** | 在 POST body 的 `bankSimulationDto2` 里，页面上没有对应的可编辑框 |
+
+所以「校验码要写进 dzCode」这句只对了一半——必须保证 `a9` 有值，办法见 §5。
 
 字段对应（页面 `input` 的 id 是固定的）：
 
@@ -102,9 +118,20 @@ powershell -ExecutionPolicy Bypass -File scripts\recon.ps1 -Path "<公司>.xlsx"
 | a6 | 加：企业已收、银行未收款 | 合计 |
 | a7 | 减：企业已付、银行未付款 | 合计 |
 | a8 | 调节后的存款余额（右） | a5+a6-a7 |
-| dzCode | 校验码 | xlsx 里那一串 |
+| dzCode | 校验码（展示） | xlsx 里那一串 |
+| a9（仅提交体） | 校验码（真值） | 同上，靠 §5 注入 |
 
-本次案例（郑州宸宇 / 建行，郑州瀚科 / 中行）已验证的参考值：
+### 1.6 已验证的案例值（换批次必失效，仅用于快速自检）
+
+**北京宏信三家（2026-11 实测，与平台「做题情况」回读逐位一致）**：
+
+```
+定采: 8339993.40 / 695130.00 / 655966.80 / 8379156.60 ; 8433230.10 / 882120.00 / 936193.50 / 8379156.60 ; f3s3171zs809y3w3149gj353
+华茂: 2620721.70 / 1093630.00 / 307070.00 / 3407281.70 ; 2751346.30 / 852350.00 / 196414.60 / 3407281.70 ; x9k9516km666o9j3301ie816
+新城: 4658949.75 / 1134770.00 / 511730.00 / 5281989.75 ; 4966661.65 / 1038900.00 / 723571.90 / 5281989.75 ; q5j4566vb150l1s3738qc742
+```
+
+**郑州两家（早期批次）**：
 
 ```
 宸宇: 5124844.73 / 1248247.00 / 562903.00 / 5810188.73 ; 5463327.82 / 1142790.00 / 795929.09 / 5810188.73 ; f3s3171zs809y3w3149gj353
@@ -175,19 +202,86 @@ el.dispatchEvent(new Event('input',  {bubbles: true}));
 el.dispatchEvent(new Event('change', {bubbles: true}));
 ```
 
-Element UI 的组件是「保存时直接读 DOM」，所以这样写就能被后端接受；`a1..a8` 的 maxlength 是 11，数值位数别超。
+金额输入框确实是「保存时直接读 DOM」，所以这样写就能被后端接受；`a1..a8` 的 maxlength 是 11，数值位数别超。
 
-## 5. 保存与切换企业
+**但这条只适用于 a1..a8**：校验码不在 DOM 提交链里，写 `#dzCode` 不会进提交体，必须注入 `a9`（§5.2）。
+
+## 5. 保存、校验码注入（a9）与切换企业
+
+### 5.1 提交体长什么样
+
+点「保 存」后发 POST `rpa/answer/rpabanksimulation/addRpaBankSimulation`，body 形如：
+
+```json
+{"classId":"...","contentId":"...","questionId":"...","questionType":"...",
+ "bankSimulationDto2":{"a0":"北京定采工业有限公司","a1":"8339993.40", ..., "a8":"8379156.60","a9":"f3s3171zs809y3w3149gj353"}}
+```
+
+- 企业名走 `a0`，金额走 `a1..a8`（字符串），**校验码走 `a9`**。
+- 页面上的 `#dzCode` 是个纯展示框，改它不会改变 `a9`。
+- **只有下拉列表第一家企业在页面初始化时 `a9` 有值**；切换企业后 `a9` 恒为空，`#dzCode` 也不回填。
+
+### 5.2 注入 a9（已实测，三家均保存成功）
+
+在页面里 patch `XMLHttpRequest.prototype.send`，请求发出前按企业名补 `a9`：
 
 ```js
-// 保存（按钮文字是「保 存」，中间有空格）
+const map = { '北京定采工业有限公司':'f3s3171zs809y3w3149gj353',
+              '北京华茂工业有限公司':'x9k9516km666o9j3301ie816',
+              '北京新城工业有限公司':'q5j4566vb150l1s3738qc742' };
+const OS = XMLHttpRequest.prototype.send;
+XMLHttpRequest.prototype.send = function (b) {
+  try { if (typeof b === 'string' && b.indexOf('bankSimulationDto2') >= 0) {
+    const o = JSON.parse(b); const nm = o.bankSimulationDto2.a0;
+    if (map[nm]) o.bankSimulationDto2.a9 = map[nm];
+    b = JSON.stringify(o);
+  } } catch (e) {}
+  return OS.apply(this, arguments.length ? [b] : arguments);
+};
+```
+
+三条不要踩的坑：
+- patch 必须在**保存之前**执行；页面刷新就失效，需重打。
+- 别想通过 Vue 实例改状态：生产构建下 `#app` 上的 `__vue__` / `__vue_app__` / `__vueParentComponent` 全为空。
+- 别指望切换企业时重新拉接口拿码：数据首屏一次性预加载，切企业不发请求。
+
+### 5.3 保存与判成功
+
+```js
+// 按钮文字是「保 存」，中间有空格
 [...document.querySelectorAll('button')]
   .find(b => b.textContent.replace(/\s/g,'') === '保存').click();
 ```
 
-- 成功判据：页面出现 `.el-message` 文本 **操作成功**，且输入框数值不被清空。
-- 切换企业：`select#selectCompany`，设 value + 派发 `change`，**等 3 秒以上**再填；切完先确认 `账号/开户银行` 文案已变，否则会写到上一家的表单里。
-- 两家都填完保存后，切回第一家回读 a1..a8/dzCode 是否仍在——能读到说明已落库。
+- 成功判据：页面出现 `.el-message` 文本 **操作成功**。
+- **「操作成功」不等于校验码进库**：`a9` 为空时同样提示成功（本次踩过）。保存后必须验证提交体（5.5）或去「做题情况」逐家回读。
+- 出现金额类报错时：先查 a4/a8 是否用已填 a1/a5 推、校验码是否串了另一家。
+
+### 5.4 切换企业
+
+```js
+const s = document.getElementById('selectCompany');
+const d = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+d.set.call(s, '北京华茂工业有限公司');
+s.dispatchEvent(new Event('change', { bubbles: true }));
+```
+
+- 等 3 秒以上再填；填之前先确认「账号/开户银行」文案已变，否则会写进上一家的表单。
+- 切完 `#dzCode` 为空是**正常现象**，不要因此反复保存。
+
+### 5.5 验证提交体（推荐）
+
+在 5.2 的 patch 里顺手记录每次真实提交：
+
+```js
+window.__reconLog = window.__reconLog || [];
+// …在 JSON.parse 之后 push 一份 dto 副本
+window.__reconLog.push(Object.assign({}, dto));
+```
+
+保存后取最后一条断言：`a0 == 企业名`、`a9 == 校验码`、`a1..a8` 与计划一致。这是唯一不依赖「切企业会不会回填」的判据。
+
+二次确认可以开「做题情况」页逐家回读（本批三家金额与校验码均在此确认）。
 
 ## 6. UiPath 本地发布（第 16 题交付物）
 
@@ -246,7 +340,11 @@ Element UI 的组件是「保存时直接读 DOM」，所以这样写就能被�
 | `type_text` / `set_value` 无效 | 同上 | 同上 |
 | CDP 端口 refused | 浏览器随命令结束被回收 | 后台命令 + `-Wait` |
 | 页面停在「正在加载资源」 | 全新配置无缓存 | 等 60 秒左右 |
-| 保存无反应 | 校验码未填 / 数值不超 11 位 | 补齐 dzCode，重新保存 |
+| 保存无反应 | 校验码未填 / 数值超 11 位 | 按 5.2 注入 `a9`（不是只写 `#dzCode`），重新保存 |
+| 保存提示「操作成功」但做题情况里校验码为空 | `a9` 为空；只写了 `#dzCode` | 按 5.2 patch XHR 注入 `a9`，逐家重存；可用 5.5 先确认提交体 |
+| 切换企业后 `#dzCode` 变空 | 平台只在首家企业初始化 `a9`，切企业不回填 | 正常现象，不必重存；靠 5.2 注入 |
+| `recon.ps1` 输出的 `code` 为空 | 按长度 25 匹配校验码（本批是 24 位） | 已改为按「校验码：」标签定位 D3，直接用当前脚本 |
+| `recon.ps1` 报 `Unexpected token '}'` | 脚本被改出中文字面量，PS5.1 按 ANSI 读入搞坏引号 | 保持纯 ASCII + 码点拼中文；或存成 UTF-8 with BOM |
 | 保存后校验不通过 / 提示金额不符 | 校验码串了另一家；或 a4/a8 各算各的 | 校验码按 1.5 对号，a4/a8 用已填 a1/a5 推 |
 | 四类未达账项金额明显偏大 | 没剔「本日合计/本月合计」行 | 按 1.2 重新比差 |
 | a4 与 a8 差 0.01 | 期末余额被截断而非四舍五入 | 按 1.3，5124844.725 → .73 |
@@ -257,8 +355,9 @@ Element UI 的组件是「保存时直接读 DOM」，所以这样写就能被�
 
 ## 9. 快速执行清单（照这个顺序做，别绕路）
 
-1. 解压数据包 → 每家一个 xlsx → 直接跑 `scripts/recon.ps1`（1.4），两家都出 `BALANCED` 才往下走。
-2. 拿 URL（2）→ 后台命令 `-Wait` 起 Edge + 9223 端口（3）→ 等页面出来（约 60 秒）。
-3. 先用 `check-tab` 脚本确认当前 tab/企业/字段 id 都在，再 `fill`，再 `save`，最后 `result` 读 `.el-message`（4、5）。
-4. 换 `selectCompany` 等 3 秒以上再填第二家；两家都保存后切回第一家回读核对。
-5. 收尾杀 msedge 进程；再做第 16 题的 CLI 发布（6.3）。
+1. 解压数据包 → 每家一个 xlsx → 逐家跑 `scripts/recon.ps1 -JsonFile <绝对路径>.json`（1.4）；**每一家都要 `balanced=True`** 才往下走，且 `code` 不能为空。
+2. 拿 URL（2）→ 后台命令起 Edge + 9223 端口（3）→ 等页面出 `#selectCompany` 和 `#a1`（约 60 秒，别提前判失败）。
+3. 页面就绪后**第一件事是打 a9 patch**（5.2），map 用上一步每家的 `code`。
+4. 逐家循环：切换企业 → 等 3 秒 → 填 `a1..a8`（原生 setter + input/change）→ 顺带写 `#dzCode` 方便肉眼核对 → 保存 → 等 `操作成功` → 用 `__reconLog` 断言 `a9` 和金额（5.5）。三家都要过。
+5. 收尾杀 msedge 进程（按 `--user-data-dir` 匹配）；再做第 16 题的 CLI 发布（6.3）。
+6. 想确认分值/落库，开「做题情况」逐家回读金额 + 校验码；课程页的 `分值` 不一定即时刷新，别把它当失败信号。
