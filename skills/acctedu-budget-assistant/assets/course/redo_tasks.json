@@ -1,0 +1,45 @@
+{
+  "meta": {
+    "title": "acctedu 预算管理实训 · 错题重做任务清单",
+    "version": "1.0",
+    "source_page": "https://www.acctedu.com/accountant.do?myNewTask",
+    "extracted_at": "2026-11-05",
+    "extraction_method": "UIA 读取页面「评价中心—实训成绩」与「实训报告」",
+    "platform_scores": {
+      "total": 300.0,
+      "score": 163.95,
+      "rate": "54.65%",
+      "result": "不合格",
+      "modules": [
+        { "module": "预算编制", "total": 130, "score": 105.38, "rate": 81.06, "gap": 24.62 },
+        { "module": "预算执行", "total": 110, "score": 55.71, "rate": 50.65, "gap": 54.29 },
+        { "module": "预算考核", "total": 60, "score": 2.86, "rate": 4.77, "gap": 57.14 }
+      ]
+    },
+    "caveat": "平台仅暴露「模块级得分率」，不提供逐题错题明细与标准答案；故按「模块扣分 + 任务状态异常」双重判据生成重做任务，重做后以模块得分率变化作为唯一验收依据。",
+    "priority_rule": "P1 = 预算考核模块（得分率 4.77%，近乎全错）；P2 = 预算执行模块（得分率 50.65%）；P3 = 预算编制模块（得分率 81.06%，仅复核不重做）"
+  },
+  "tasks": [
+    { "seq": 19, "name": "发起出差借款流程（JK008）", "module": "预算执行", "priority": "P2", "basis": "模块得分率 50.65%", "payload": [], "payload_state": "missing", "redo_path": "打开任务→重做→发起流程填写借款人/部门/事由/金额→审核→审批→提交", "verify": "三步审批全部完成且无红色退回标记" },
+    { "seq": 20, "name": "差旅费报销审批流程（CLF018)", "module": "预算执行", "priority": "P2", "basis": "模块得分率 50.65%", "payload": ["p20_qf.json", "p20_sh.json", "p20_sp.json", "p20_jz.json", "p20_fk.json"], "payload_state": "ready", "redo_path": "重做→发起流程 12 格→审核 1 格→审批 1 格→记账 7 格→付款 3 格→逐步提交", "verify": "五步全部提交成功，按钮变为「完成工作」" },
+    { "seq": 21, "name": "预算外资金申请流程（YSW003)", "module": "预算执行", "priority": "P2", "basis": "模块得分率 50.65%", "payload": ["p21_qf.json", "p21_sh.json", "p21_sp1.json", "p21_sp2.json"], "payload_state": "ready", "redo_path": "重做→发起流程 14 格→审核 1 格→审批流程1 1 格→审批流程2 1 格→提交", "verify": "四步全部提交成功" },
+    { "seq": 22, "name": "差旅费报销审批流程（CLF022)", "module": "预算执行", "priority": "P2", "basis": "模块得分率 50.65%", "payload": ["p22_qf.json", "p22_mark.json", "p22_sh.json", "p22_sp.json", "p22_jz.json", "p22_fk.json"], "payload_state": "ready", "redo_path": "重做→发起 12 格＋标记 2 格→审核→审批→记账→付款→提交", "verify": "超季度预算说明与审批意见一致，五步完成" },
+    { "seq": 23, "name": "建造员工活动中心付款审批流程（FKSP003)", "module": "预算执行", "priority": "P2", "basis": "模块得分率 50.65%", "payload": ["p23_qf.json", "p23_sh.json", "p23_sp.json"], "payload_state": "ready", "redo_path": "重做→发起 10 格→审核→审批→提交", "verify": "三步完成且付款金额与合同一致" },
+    { "seq": 24, "name": "营业收入情况及分析", "module": "预算执行", "priority": "P2", "basis": "模块得分率 50.65%", "payload": ["p24_qf.json", "p24_gen.json"], "payload_state": "ready", "redo_path": "重做→写 12 格→生成报告→提交", "verify": "差异列自动计算正确，状态显示「已生成报告」" },
+    { "seq": 25, "name": "生产成本情况及分析", "module": "预算执行", "priority": "P2", "basis": "模块得分率 50.65%", "payload": ["p25_qf.json", "p25_fix.json"], "payload_state": "ready", "redo_path": "重做→写 33 格＋修正 6 格→生成报告→提交", "verify": "量价差异分解合计等于总差异" },
+    { "seq": 26, "name": "变动费用情况及分析", "module": "预算执行", "priority": "P2", "basis": "模块得分率 50.65%", "payload": ["p26_qf.json"], "payload_state": "ready", "redo_path": "重做→写 24 格→生成报告→提交", "verify": "各费用项差异率与合计一致" },
+    { "seq": 27, "name": "固定费用情况及分析", "module": "预算执行", "priority": "P2", "basis": "模块得分率 50.65%", "payload": ["p27_s1.json", "p27_s2.json", "p27_s3.json"], "payload_state": "ready", "redo_path": "重做→固定制造费用 15 格→固定销售费用 24 格→管理费用 24 格→生成报告→提交", "verify": "三张子表差异合计与总差异一致" },
+    { "seq": 28, "name": "利润情况及分析", "module": "预算执行", "priority": "P2", "basis": "模块得分率 50.65%", "payload": ["p28_fill.json"], "payload_state": "ready", "redo_path": "重做→写 12 格→生成报告→提交", "verify": "利润总额三季累计与预计利润表一致" },
+    { "seq": 29, "name": "销售一部全面预算季度考核", "module": "预算考核", "priority": "P1", "basis": "模块得分率 4.77%＋考核得分 10.00", "payload": ["p29_f1.json", "p29_f3.json", "p29_f4.json", "p29_f6.json"], "payload_state": "ready", "redo_status": "completed", "redo_path": "重做→发起流程 5 格→管委会考核空表提交→审批 1 格→奖惩核定 3 格→奖惩审核空表→考核确认 1 格→完成工作", "verify": "六步完成，考核得分 10.00 保留" },
+    { "seq": 30, "name": "销售二部全面预算季度考核", "module": "预算考核", "priority": "P1", "basis": "模块得分率 4.77%＋考核得分 9.90", "payload": ["p30_f1.json", "p30_f3.json", "p30_f4.json", "p30_f6.json"], "payload_state": "ready", "redo_status": "completed", "redo_path": "同 seq29 六步，文案替换为销售二部", "verify": "六步完成，考核得分 9.90 保留" },
+    { "seq": 31, "name": "销售部全面预算季度考核", "module": "预算考核", "priority": "P1", "basis": "模块得分率 4.77%＋任务 NEW! 未闭环", "payload": ["p31_f1.json", "p31_f3.json", "p31_f4.json", "p31_f6.json"], "payload_state": "ready", "redo_status": "completed", "redo_path": "重做→发起流程 13 格→管委会考核→审批 1 格→奖惩核定 3 格→奖惩审核→考核确认 1 格", "verify": "六步完成，重做标识消失" },
+    { "seq": 32, "name": "生产部全面预算季度考核", "module": "预算考核", "priority": "P1", "basis": "模块得分率 4.77%＋考核得分 9.33", "payload": ["p32_f1.json", "p32_f3.json", "p32_f4.json", "p32_f6.json"], "payload_state": "ready", "redo_status": "completed", "redo_path": "重做→六步同 seq29，文案替换为生产部", "verify": "六步完成，考核得分 9.33 保留" },
+    { "seq": 33, "name": "总经办全面预算季度考核", "module": "预算考核", "priority": "P1", "basis": "模块得分率 4.77%＋考核得分 9.97", "payload": ["p33_f1.json", "p33_f3.json", "p33_f4.json", "p33_f6.json"], "payload_state": "ready", "redo_status": "completed", "redo_path": "重做→六步同 seq29，文案替换为总经办", "verify": "六步完成，考核得分 9.97 保留" },
+    { "seq": 34, "name": "预算调整审批流程（YSTZ001）", "module": "预算考核", "priority": "P1", "basis": "模块得分率 4.77%＋调整类整体低分", "payload": ["p34_f1.json", "p34_f1b.json", "p34_f2.json", "p34_f3.json"], "payload_state": "ready", "redo_status": "completed", "redo_path": "重做→发起流程 15 格＋说明 1 格→审批流程1→审批流程2→提交", "verify": "三步审批完成，调整事项 15 项齐全" },
+    { "seq": 35, "name": "销售预算调整", "module": "预算考核", "priority": "P1", "basis": "模块得分率 4.77%＋无历史 payload", "payload": ["p35_fill.json"], "payload_state": "ready", "redo_status": "completed", "redo_path": "重做→发起 E7=22.5/E8=72＋回款 15 格→提交→审核→完成工作", "verify": "调整后本年销售 300,635,000、期末应收 9,824,220（平台已通过）" },
+    { "seq": 36, "name": "应交增值税及附加预算调整", "module": "预算考核", "priority": "P1", "basis": "模块得分率 4.77%＋无历史 payload", "payload": ["p36_fill.json"], "payload_state": "ready", "redo_status": "completed", "redo_path": "重做→销项/进项/应交/附加/现金支出 17 格→提交→审核→完成工作", "verify": "销项全年 39,082,550，附加按 7%/3%/2% 分项（平台已通过）" },
+    { "seq": 37, "name": "现金预算调整", "module": "预算考核", "priority": "P1", "basis": "模块得分率 4.77%＋无历史 payload", "payload": ["p37_fill.json"], "payload_state": "ready", "redo_status": "completed", "redo_path": "重做→经营流入/流出关键月 12 格→回读校验→提交→审核→完成工作", "verify": "期末现金余额 49,050,698.59（平台已通过）" },
+    { "seq": 38, "name": "预计利润表调整", "module": "预算考核", "priority": "P1", "basis": "模块得分率 4.77%＋无历史 payload", "payload": ["p38_fill.json"], "payload_state": "ready", "redo_status": "completed", "redo_path": "重做→销售收入/税金及附加/所得税 5 格→提交→审核→完成工作", "verify": "收入 122,875,000/177,760,000，税金及附加 1,146,990.06/1,650,546.70，所得税 19,926,893（平台已通过）" },
+    { "seq": 39, "name": "预计资产负债表调整", "module": "预算考核", "priority": "P1", "basis": "模块得分率 4.77%＋无历史 payload", "payload": ["p39_fill.json", "p39_fix.json"], "payload_state": "ready", "redo_status": "completed", "redo_path": "重做→现金/应收/应交税费/留存收益先写后修 2 批→提交→审核→完成工作", "verify": "现金 49,050,698.59、应收 9,824,220、应交税费 6,862,277.47、留存收益 91,029,968.99，资产=负债+权益（平台已通过）" }
+  ]
+}
