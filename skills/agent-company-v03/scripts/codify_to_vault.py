@@ -28,10 +28,27 @@ from typing import Any
 import paths_util
 
 DEFAULT_VAULT_ROOT = paths_util.PLUGIN_VAULT_HOME
-AGY_MIRROR_DIRS = (
-    paths_util.USER_HOME / ".gemini" / "config" / "plugins" / "agent-company-vault" / "skills",
-    Path(r"D:\反重力专用文件夹组\agent-company-vault\skills"),
-)
+
+
+def _load_mirror_dirs() -> tuple[Path, ...]:
+    """Gemini plugin mirror + optional extra_plugin_mirrors from config."""
+    gemini_mirror = (
+        paths_util.USER_HOME / ".gemini" / "config" / "plugins" / "agent-company-vault" / "skills"
+    )
+    mirrors: list[Path] = [gemini_mirror]
+    extras = paths_util.load_config().get("extra_plugin_mirrors") or []
+    if isinstance(extras, list):
+        for item in extras:
+            text = str(item or "").strip()
+            if not text:
+                continue
+            resolved = paths_util.resolve_company_path(text)
+            if resolved not in mirrors:
+                mirrors.append(resolved)
+    return tuple(mirrors)
+
+
+AGY_MIRROR_DIRS = _load_mirror_dirs()
 PROXY_URL = "http://127.0.0.1:7897"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
@@ -463,7 +480,7 @@ def push_vault(vault_root: Path) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Codify repeatable scripts/workflows into un314/plugin-vault skills."
+        description="Codify repeatable scripts/workflows into the plugin-vault skills directory."
     )
     parser.add_argument("--name", required=True, help="Skill name in kebab-case")
     parser.add_argument("--description", required=True, help="One-line trigger and purpose")
@@ -482,6 +499,15 @@ def main() -> int:
     configure_stdio()
     parser = build_parser()
     args = parser.parse_args()
+
+    if args.vault_root is None:
+        print(
+            "ERROR: plugin-vault 未配置。请设置 PLUGIN_VAULT_HOME，"
+            "或在 company_config.local.json 填写 plugin_vault_dir。",
+            file=sys.stderr,
+        )
+        return 2
+    args.vault_root = Path(args.vault_root)
 
     try:
         clean_desc, body_text, resolved_files = validate_inputs(

@@ -73,8 +73,18 @@ if ([string]::IsNullOrWhiteSpace($VaultRoot)) {
     if ($config -and -not [string]::IsNullOrWhiteSpace([string]$config.plugin_vault_dir)) {
         $VaultRoot = [string]$config.plugin_vault_dir
     } else {
-        $VaultRoot = "D:\github专用仓库\plugin-vault"
+        # Auto-detect when this script lives inside a plugin-vault tree.
+        $probe = $PSScriptRoot
+        while (-not [string]::IsNullOrWhiteSpace($probe)) {
+            if ((Split-Path -Path $probe -Leaf) -eq "plugin-vault") { $VaultRoot = $probe; break }
+            $parent = Split-Path -Path $probe -Parent
+            if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $probe) { break }
+            $probe = $parent
+        }
     }
+}
+if (-not [string]::IsNullOrWhiteSpace($VaultRoot) -and -not [System.IO.Path]::IsPathRooted($VaultRoot)) {
+    $VaultRoot = Join-Path $CompanyRoot $VaultRoot
 }
 
 # ---------- 1. 配置与安全基线 ----------
@@ -169,13 +179,27 @@ if ($queueCount -gt 0) {
 Add-Check "4" "待接单队列检查" $status4 $detail4
 
 # ---------- 5. Git 仓库与插件镜像一致性 ----------
-$srcSkillDir = Join-Path $VaultRoot "skills\agent-company-v03"
-$srcFile = Join-Path $srcSkillDir "scripts\hand_switch.py"
-$srcHash = Get-Sha256Hex $srcFile
+$srcSkillDir = ""
+$srcFile = ""
+$srcHash = ""
+if (-not [string]::IsNullOrWhiteSpace($VaultRoot)) {
+    $srcSkillDir = Join-Path $VaultRoot "skills\agent-company-v03"
+    $srcFile = Join-Path $srcSkillDir "scripts\hand_switch.py"
+    $srcHash = Get-Sha256Hex $srcFile
+}
 $mirrorRoots = @(
-    (Join-Path $env:USERPROFILE ".gemini\config\plugins\agent-company-vault\skills"),
-    "D:\反重力专用文件夹组\agent-company-vault\skills"
+    (Join-Path $env:USERPROFILE ".gemini\config\plugins\agent-company-vault\skills")
 )
+if ($config -and $config.extra_plugin_mirrors) {
+    foreach ($em in @($config.extra_plugin_mirrors)) {
+        $rawMirror = [string]$em
+        if ([string]::IsNullOrWhiteSpace($rawMirror)) { continue }
+        if (-not [System.IO.Path]::IsPathRooted($rawMirror)) {
+            $rawMirror = Join-Path $CompanyRoot $rawMirror
+        }
+        if ($mirrorRoots -notcontains $rawMirror) { $mirrorRoots += $rawMirror }
+    }
+}
 
 function Get-MirrorStatus {
     param([string]$SourceHash, [string[]]$Roots)
@@ -213,21 +237,22 @@ if ($FixMirror -and $mirrorMismatch -and -not [string]::IsNullOrWhiteSpace($srcH
 
 $gitOk = $false
 $gitDirty = -1
-try {
-    $gitOut = @(& git -C $VaultRoot status --porcelain 2>$null)
-    if ($LASTEXITCODE -eq 0) {
-        $gitOk = $true
-        $gitDirty = @($gitOut | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count
+if (-not [string]::IsNullOrWhiteSpace($VaultRoot) -and (Test-Path -LiteralPath $VaultRoot)) {
+    try {
+        $gitOut = @(& git -C $VaultRoot status --porcelain 2>$null)
+        if ($LASTEXITCODE -eq 0) {
+            $gitOk = $true
+            $gitDirty = @($gitOut | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count
+        }
+    } catch {
+        $gitOk = $false
     }
-} catch {
-    $gitOk = $false
 }
 
 $hashBrief = if ($srcHash) { $srcHash.Substring(0, 12) } else { "missing" }
 $mirrorBrief = ($mirrorTargets | ForEach-Object {
     $label = $_.Root
-    if ($label -match '\.gemini') { $label = "gemini-mirror" }
-    elseif ($label -match '反重力') { $label = "antigravity-mirror" }
+    if ($label -match '\.gemini') { $label = "gemini-mirror" } else { $label = "custom-mirror" }
     "$label=$($_.Match)"
 }) -join ", "
 

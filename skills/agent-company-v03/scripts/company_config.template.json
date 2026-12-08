@@ -2,9 +2,11 @@
   "feishu_webhook_url": "",
   "feishu_secret": "",
   "allowed_feishu_open_ids": [],
-  "clash_exe": "C:\\Program Files\\Clash Verge\\clash-verge.exe",
+  "plugin_vault_dir": "",
+  "extra_plugin_mirrors": [],
+  "clash_exe": "",
   "clash_port": 7897,
-  "antigravity_exe": "C:\\Users\\dizey\\AppData\\Local\\Programs\\Antigravity\\Antigravity.exe",
+  "antigravity_exe": "",
   "ollama_endpoint": "http://127.0.0.1:11434",
   "ollama_model": "qwen2.5:3b",
   "work_hours": "08:00-22:00",
@@ -25,7 +27,7 @@
       "label": "一号手：本地确定性脚本",
       "ecosystem": "Local Python/PowerShell",
       "role": "0元状态记账、格式校验、文件搬运与自检",
-      "path": "D:\\智能体公司\\08_机房\\工具\\v0.3"
+      "path": "08_机房/工具/v0.3"
     },
     "ollama": {
       "enabled": true,
@@ -39,7 +41,7 @@
       "label": "三号手：字节 Trae CN",
       "ecosystem": "字节生态（飞书 / 抖音 / 免费Kimi与内置模型）",
       "role": "飞书指挥群收发室 + 照主脑图纸执行成批基础体力活",
-      "exchange_dir": "D:\\智能体公司\\_交换区\\Trae-工程"
+      "exchange_dir": "_交换区/Trae-工程"
     },
     "gemini_flash": {
       "enabled": true,
@@ -52,22 +54,22 @@
       "label": "五号手：DSH 特种工作台",
       "ecosystem": "DeepSeek Harness（扩展插件 + 命令行管线）",
       "role": "按量计费调用专属扩展插件、浏览器无头截图与运营批处理",
-      "exchange_dir": "D:\\智能体公司\\_交换区\\DSH-运营"
+      "exchange_dir": "_交换区/DSH-运营"
     },
     "workbuddy": {
       "enabled": true,
       "label": "六号手：腾讯 WorkBuddy",
       "ecosystem": "腾讯生态（微信 / 企微 / 腾讯办公文档）",
       "role": "本月会员模型免费期启用，负责腾讯/微信生态办公协同（不好用或涨价时一键关闭）",
-      "exe": "C:\\Program Files\\WorkBuddy\\WorkBuddy.exe",
-      "exchange_dir": "D:\\智能体公司\\_交换区\\WorkBuddy-办公"
+      "exe": "",
+      "exchange_dir": "_交换区/WorkBuddy-办公"
     },
     "grok_free": {
       "enabled": false,
       "label": "备选外脑：Grok 免费版",
       "ecosystem": "xAI Grok Web (Free)",
       "role": "下月停付费会员，默认关闭，仅在需要外部公开舆情检索时临时开启",
-      "exchange_dir": "D:\\智能体公司\\_交换区\\Grok-顾问"
+      "exchange_dir": "_交换区/Grok-顾问"
     },
     "deepseek_api": {
       "enabled": false,
@@ -136,14 +138,14 @@
       "enabled": true,
       "label": "本地交换区通道",
       "direction": "local",
-      "path": "D:\\智能体公司\\_交换区",
+      "path": "_交换区",
       "role": "零延迟大文件与交接包本地秒读"
     },
     "github_mailbox": {
       "enabled": true,
       "label": "GitHub 任务箱与技能库",
       "direction": "bidirectional",
-      "repo": "un314/plugin-vault",
+      "repo": "",
       "role": "跨端任务留痕与技能永久备份"
     },
     "wechat_work": {

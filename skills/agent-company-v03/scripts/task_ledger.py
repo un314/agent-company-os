@@ -2,8 +2,8 @@
 """
 v0.3 Personal Agent Company Task Ledger (zero external dependencies).
 
-Single source of truth: D:\\智能体公司\\_同步\\tasks_v03.json
-Auto-rendered dashboard: D:\\智能体公司\\04_工作面\\v0.3_任务总看板.md
+Single source of truth: <company root>/_同步/tasks_v03.json
+Auto-rendered dashboard: <company root>/04_工作面/v0.3_任务总看板.md
 """
 
 from __future__ import annotations
@@ -18,6 +18,13 @@ from typing import Any
 import paths_util
 
 DEFAULT_LEDGER_PATH = paths_util.LEDGER_PATH
+
+
+def resolve_company_path(raw_path: str | None) -> Path:
+    """Resolve a config path value (relative -> company home, absolute kept)."""
+    return paths_util.resolve_company_path(raw_path)
+
+
 DEFAULT_BOARD_PATH = paths_util.TASK_BOARD_PATH
 DEFAULT_LOCAL_CONFIG = paths_util.LOCAL_CONFIG_PATH
 DEFAULT_TEMPLATE_CONFIG = paths_util.TEMPLATE_CONFIG_PATH

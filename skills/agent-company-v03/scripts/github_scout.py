@@ -25,7 +25,9 @@ import paths_util
 
 DEFAULT_VAULT_ROOT = paths_util.PLUGIN_VAULT_HOME
 DEFAULT_V03_DIR = paths_util.TOOL_DIR
-FETCH_SCRIPT_PATH = DEFAULT_VAULT_ROOT / "scripts" / "fetch-project.ps1"
+FETCH_SCRIPT_PATH = (
+    DEFAULT_VAULT_ROOT / "scripts" / "fetch-project.ps1" if DEFAULT_VAULT_ROOT else None
+)
 PROXY_URL = "http://127.0.0.1:7897"
 
 
@@ -72,6 +74,8 @@ def is_port_open(host: str = "127.0.0.1", port: int = 7897, timeout: float = 0.5
 
 def fetch_command_for(repo: str) -> str:
     """Build exact PowerShell fetch-project command for an owner/repo."""
+    if FETCH_SCRIPT_PATH is None:
+        return "（未配置 plugin-vault，跳过 fetch 命令）"
     return (
         f"powershell -ExecutionPolicy Bypass -File {FETCH_SCRIPT_PATH} "
         f"-Repo {repo}"
@@ -448,8 +452,13 @@ def main() -> int:
         return 2
 
     tokens = tokenize_query(query)
-    manifest_hits = search_manifest(args.vault_root / "manifest.json", tokens, args.limit)
-    skill_hits = search_vault_skills(args.vault_root / "skills", tokens, args.limit)
+    vault_root = args.vault_root
+    if vault_root is not None:
+        manifest_hits = search_manifest(vault_root / "manifest.json", tokens, args.limit)
+        skill_hits = search_vault_skills(vault_root / "skills", tokens, args.limit)
+    else:
+        manifest_hits = []
+        skill_hits = []
     local_hits = search_local_v03(args.v03_dir, tokens, args.limit)
     gh_hits, gh_status, gh_err = run_gh_search(query, args.limit)
 

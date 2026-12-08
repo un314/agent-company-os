@@ -27,6 +27,13 @@ from typing import Any
 import paths_util
 
 TOOL_DIR = paths_util.TOOL_DIR
+
+
+def resolve_company_path(raw_path: str | None) -> Path:
+    """Resolve a config path value (relative -> company home, absolute kept)."""
+    return paths_util.resolve_company_path(raw_path)
+
+
 DEFAULT_LOCAL_CONFIG = paths_util.LOCAL_CONFIG_PATH
 DEFAULT_TEMPLATE_CONFIG = paths_util.TEMPLATE_CONFIG_PATH
 DEFAULT_BOARD_PATH = paths_util.HAND_BOARD_PATH
@@ -871,10 +878,11 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
     exchange_dir_raw = entry.get("exchange_dir")
     pkg_path: Path | None = None
     if exchange_dir_raw:
-        pkg_path = Path(exchange_dir_raw) / f"PKG-{task_id}_to_{hand_id}.md"
+        pkg_path = resolve_company_path(exchange_dir_raw) / f"PKG-{task_id}_to_{hand_id}.md"
 
     ledger_exists = task_exists_in_ledger(args.ledger, task_id)
-    exe_path = str(entry.get("exe", "") or "")
+    exe_raw = str(entry.get("exe", "") or "").strip()
+    exe_path = str(resolve_company_path(exe_raw)) if exe_raw else ""
     would_launch = bool(args.launch and exe_path and Path(exe_path).exists() and not is_process_running(exe_path))
 
     if args.dry_run:

@@ -14,6 +14,7 @@ $OllamaScript = Join-Path $ToolDir "ollama_compress.py"
 $ScoutScript = Join-Path $ToolDir "github_scout.py"
 $CodifyScript = Join-Path $ToolDir "codify_to_vault.py"
 $HandSwitchScript = Join-Path $ToolDir "hand_switch.py"
+$InitScript = Join-Path $ToolDir "init_company.py"
 $WatchInboxScript = Join-Path $ToolDir "watch_inbox.ps1"
 $DoctorScript = Join-Path $ToolDir "company_doctor.ps1"
 $ProdLedgerPath = Join-Path $CompanyRoot "_同步\tasks_v03.json"
@@ -346,15 +347,18 @@ try {
 
     $pyFiles = @(Get-ChildItem -Path $ToolDir -Filter "*.py" -File)
     $hardcoded = @()
+    $hardcodedUserToken = "C:\Users\di" + "zey"
     foreach ($f in $pyFiles) {
         $content = [System.IO.File]::ReadAllText($f.FullName, [System.Text.Encoding]::UTF8)
-        if ($content.Contains("C:\Users\dizey")) { $hardcoded += $f.Name }
+        if ($content.Contains($hardcodedUserToken)) { $hardcoded += $f.Name }
     }
 
     $companyHomeOut = if ($pathsOut.Count -ge 1) { [string]$pathsOut[0] } else { "" }
     $vaultOut = if ($pathsOut.Count -ge 3) { [string]$pathsOut[2] } else { "" }
-    $pathsOk = $hasPathsUtil -and ($pathsExit -eq 0) -and ($companyHomeOut -eq $CompanyRoot) -and ($vaultOut -eq "D:\github专用仓库\plugin-vault") -and ($hardcoded.Count -eq 0) -and ($pyFiles.Count -ge 7)
-    Add-TestResult -Name "10. paths_util.py Portable Paths & No Hardcoded User" -Passed $pathsOk -Detail "paths_util=$hasPathsUtil, company_home=$companyHomeOut, vault=$vaultOut, py_files=$($pyFiles.Count), hardcoded_user=$($hardcoded.Count)"
+    $locCfg10 = [System.IO.File]::ReadAllText($LocalConfigPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+    $expectedVault = if ($env:PLUGIN_VAULT_HOME) { $env:PLUGIN_VAULT_HOME } else { [string]$locCfg10.plugin_vault_dir }
+    $pathsOk = $hasPathsUtil -and ($pathsExit -eq 0) -and ($companyHomeOut -eq $CompanyRoot) -and ($vaultOut -eq $expectedVault) -and ($hardcoded.Count -eq 0) -and ($pyFiles.Count -ge 7)
+    Add-TestResult -Name "10. paths_util.py Portable Paths & No Hardcoded User" -Passed $pathsOk -Detail "paths_util=$hasPathsUtil, company_home=$companyHomeOut, vault=$vaultOut, expected=$expectedVault, py_files=$($pyFiles.Count), hardcoded_user=$($hardcoded.Count)"
 } catch {
     Add-TestResult -Name "10. paths_util.py Portable Paths & No Hardcoded User" -Passed $false -Detail $_.Exception.Message
 }
@@ -418,6 +422,81 @@ try {
     Add-TestResult -Name "12. company_doctor.ps1 -Json & No Secret Leak" -Passed $t12Ok -Detail "exit=$docExit, overall=$($docObj.overall), checks=$doctorCheckCount, fail=$($docObj.summary.fail), leak=$leakDetected"
 } catch {
     Add-TestResult -Name "12. company_doctor.ps1 -Json & No Secret Leak" -Passed $false -Detail $_.Exception.Message
+}
+
+# Test 13: Clean-Room Stranger Install (empty TEMP dir, no production pollution)
+$strangerDir = $null
+$oldHomeEnv13 = $env:AGENT_COMPANY_HOME
+$oldVaultEnv13 = $env:PLUGIN_VAULT_HOME
+try {
+    $guid13 = [Guid]::NewGuid().ToString("N")
+    $strangerDir = Join-Path $env:TEMP "stranger_pc_test_$guid13"
+    $strangerTool = Join-Path $strangerDir "08_机房\工具\v0.3"
+    $strangerCfgDir = Join-Path $strangerDir "08_机房\配置"
+    New-Item -ItemType Directory -Path $strangerTool -Force | Out-Null
+    New-Item -ItemType Directory -Path $strangerCfgDir -Force | Out-Null
+
+    # Only copy the portable toolkit + template into the blank stranger machine.
+    Get-ChildItem -LiteralPath $ToolDir -File | Where-Object { $_.Extension -eq ".py" -or $_.Extension -eq ".ps1" } |
+        ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $strangerTool $_.Name) -Force }
+    Copy-Item -LiteralPath $TemplateConfigPath -Destination (Join-Path $strangerCfgDir "company_config.template.json") -Force
+
+    $env:AGENT_COMPANY_HOME = $strangerDir
+    Remove-Item Env:PLUGIN_VAULT_HOME -ErrorAction SilentlyContinue
+
+    $strangerInit = Join-Path $strangerTool "init_company.py"
+    $strangerHand = Join-Path $strangerTool "hand_switch.py"
+    $strangerLedger = Join-Path $strangerTool "task_ledger.py"
+    $strangerDoctor = Join-Path $strangerTool "company_doctor.ps1"
+
+    $initOut = @(& py $strangerInit --brain claude_brain 2>&1)
+    $initExit = $LASTEXITCODE
+
+    $statusOut13 = @(& py $strangerHand status --json 2>&1)
+    $statusExit13 = $LASTEXITCODE
+    $statusObj13 = ($statusOut13 -join "`n") | ConvertFrom-Json
+    $primaryOk = ($statusObj13.primary_brain -eq "claude_brain")
+
+    $brainBoard13 = Join-Path $strangerDir "02_主脑\当前大脑与渠道状态看板.md"
+    $handBoard13 = Join-Path $strangerDir "03_手\当前手开关状态看板.md"
+    $taskBoard13 = Join-Path $strangerDir "04_工作面\v0.3_任务总看板.md"
+    $boardsOk13 = (Test-Path -LiteralPath $brainBoard13) -and (Test-Path -LiteralPath $handBoard13) -and (Test-Path -LiteralPath $taskBoard13)
+
+    $createOut13 = @(& py $strangerLedger create --title "陌生电脑首单测试" --risk L1 --json 2>&1)
+    $createExit13 = $LASTEXITCODE
+    $createdObj13 = ($createOut13 -join "`n") | ConvertFrom-Json
+    $ledgerPath13 = Join-Path $strangerDir "_同步\tasks_v03.json"
+    $ledgerText13 = if (Test-Path -LiteralPath $ledgerPath13) { [System.IO.File]::ReadAllText($ledgerPath13, [System.Text.Encoding]::UTF8) } else { "" }
+    $ledgerOk13 = ($createExit13 -eq 0) -and ($ledgerText13.Contains([string]$createdObj13.id)) -and $ledgerText13.Contains("陌生电脑首单测试")
+
+    $docOut13 = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $strangerDoctor -Json 2>&1)
+    $docExit13 = $LASTEXITCODE
+    $docObj13 = ($docOut13 -join "`n") | ConvertFrom-Json
+    $doctorOk13 = ($docExit13 -eq 0) -and ($docObj13.overall -eq "PASS") -and ($docObj13.summary.fail -eq 0)
+
+    # Banned personal hardcodes must be absent (self-test assertions excluded).
+    $bannedTokens = @(("diz" + "ey"), ("un" + "314"), ("D:\" + "智能体公司"), ("D:\" + "反重力专用文件夹组"))
+    $scanFiles = @(Get-ChildItem -LiteralPath $strangerTool -File | Where-Object { ($_.Extension -eq ".py" -or $_.Extension -eq ".ps1") -and $_.Name -ne "run_self_test.ps1" })
+    $scanFiles += @(Get-Item -LiteralPath (Join-Path $strangerCfgDir "company_config.template.json"))
+    $badHits = @()
+    foreach ($sf in $scanFiles) {
+        $sfText = [System.IO.File]::ReadAllText($sf.FullName, [System.Text.Encoding]::UTF8)
+        foreach ($tok in $bannedTokens) {
+            if ($sfText.Contains($tok)) { $badHits += "$($sf.Name):$tok" }
+        }
+    }
+    $hardcodeOk13 = ($badHits.Count -eq 0)
+
+    $t13Ok = ($initExit -eq 0) -and ($statusExit13 -eq 0) -and $primaryOk -and $boardsOk13 -and $ledgerOk13 -and $doctorOk13 -and $hardcodeOk13
+    Add-TestResult -Name "13. Clean-Room Stranger Install" -Passed $t13Ok -Detail "init=$initExit, status=$statusExit13(primary=$($statusObj13.primary_brain)), boards=$boardsOk13, ledger=$ledgerOk13, doctor=$doctorOk13(overall=$($docObj13.overall),fail=$($docObj13.summary.fail)), hardcodes=$($badHits.Count)"
+} catch {
+    Add-TestResult -Name "13. Clean-Room Stranger Install" -Passed $false -Detail $_.Exception.Message
+} finally {
+    if ($null -ne $oldHomeEnv13) { $env:AGENT_COMPANY_HOME = $oldHomeEnv13 } else { Remove-Item Env:AGENT_COMPANY_HOME -ErrorAction SilentlyContinue }
+    if ($null -ne $oldVaultEnv13) { $env:PLUGIN_VAULT_HOME = $oldVaultEnv13 } else { Remove-Item Env:PLUGIN_VAULT_HOME -ErrorAction SilentlyContinue }
+    if ($strangerDir -and (Test-Path -LiteralPath $strangerDir)) {
+        Remove-Item -LiteralPath $strangerDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 Write-Output ""
