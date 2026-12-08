@@ -40,6 +40,7 @@
 - `systematic-debugging` — Use when encountering any bug, test failure, or unexpected behavior, before proposing fixes
 - `test-driven-development` — Use when implementing any feature or bugfix, before writing implementation code
 - `theme-factory` — Toolkit for styling artifacts with a theme. These artifacts can be slides, docs, reportings, HTML landing pages, etc. There are 10 pre-set themes with colors/fonts that you can apply to any artifact that has been creating, or can generate a new theme on-the-fly.
+- `tier0-ops-suite` — Agent-company Tier-0 deterministic ops suite: G2/G3 quality gate pre-check, multi-repo Git fleet status, exchange directory archiver/stale detector, and plugin-vault project registrar & count auto-sync.
 - `uipath-exam-env-setup` — 在另一台 Windows 设备复刻本机 UiPath 23.10 考试环境，涵盖安装、账号登录、禁用自动更新、许可与依赖校验、工程迁移、考前自检与回滚。当用户要在机房电脑或新设备配置 UiPath 考试环境时使用，不用于日常流程开发。
 - `uipath-studio-automation` — Automate UiPath Studio on Windows through computer-use plus hand-edited XAML. Use when creating, editing, validating, running, or packaging UiPath workflow projects (RPA 财务机器人作业/考试, UiPath Studio 23.10, VB, Windows target, 含经典 Excel 活动). Do not use for web UI automation outside UiPath.
 - `using-git-worktrees` — Use when starting feature work that needs isolation from current workspace or before executing implementation plans - ensures an isolated workspace exists via native tools or git worktree fallback
