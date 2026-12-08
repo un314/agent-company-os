@@ -10,5 +10,75 @@
   "work_hours": "08:00-22:00",
   "max_subagents_per_task": 3,
   "max_rework_rounds": 2,
-  "claude_auto_enabled": false
+  "claude_auto_enabled": false,
+  "hands": {
+    "antigravity_brain": {
+      "enabled": true,
+      "locked": true,
+      "label": "Antigravity 主大脑",
+      "ecosystem": "Google Gemini 4",
+      "role": "唯一总控大脑、图纸拆解、核心研发与独立验收（常驻不可关闭）"
+    },
+    "scripts": {
+      "enabled": true,
+      "label": "一号手：本地确定性脚本",
+      "ecosystem": "Local Python/PowerShell",
+      "role": "0元状态记账、格式校验、文件搬运与自检",
+      "path": "D:\\智能体公司\\08_机房\\工具\\v0.3"
+    },
+    "ollama": {
+      "enabled": true,
+      "label": "二号手：本机 Ollama",
+      "ecosystem": "Local LLM (qwen2.5:3b)",
+      "role": "0元长日志预压缩、初筛与字段提取",
+      "endpoint": "http://127.0.0.1:11434"
+    },
+    "trae": {
+      "enabled": true,
+      "label": "三号手：字节 Trae CN",
+      "ecosystem": "字节生态（飞书 / 抖音 / 免费Kimi与内置模型）",
+      "role": "飞书指挥群收发室 + 照主脑图纸执行成批基础体力活",
+      "exchange_dir": "D:\\智能体公司\\_交换区\\Trae-工程"
+    },
+    "gemini_flash": {
+      "enabled": true,
+      "label": "四号手：内部快速轻骑手",
+      "ecosystem": "Google Gemini Hydrogen/Flash",
+      "role": "主脑任务中途秒级代码搜索、文档查阅与小改动"
+    },
+    "dsh": {
+      "enabled": true,
+      "label": "五号手：DSH 特种工作台",
+      "ecosystem": "DeepSeek Harness（扩展插件 + 命令行管线）",
+      "role": "按量计费调用专属扩展插件、浏览器无头截图与运营批处理",
+      "exchange_dir": "D:\\智能体公司\\_交换区\\DSH-运营"
+    },
+    "workbuddy": {
+      "enabled": true,
+      "label": "六号手：腾讯 WorkBuddy",
+      "ecosystem": "腾讯生态（微信 / 企微 / 腾讯办公文档）",
+      "role": "本月会员模型免费期启用，负责腾讯/微信生态办公协同（不好用或涨价时一键关闭）",
+      "exe": "C:\\Program Files\\WorkBuddy\\WorkBuddy.exe",
+      "exchange_dir": "D:\\智能体公司\\_交换区\\WorkBuddy-办公"
+    },
+    "grok_free": {
+      "enabled": false,
+      "label": "备选外脑：Grok 免费版",
+      "ecosystem": "xAI Grok Web (Free)",
+      "role": "下月停付费会员，默认关闭，仅在需要外部公开舆情检索时临时开启",
+      "exchange_dir": "D:\\智能体公司\\_交换区\\Grok-顾问"
+    },
+    "deepseek_api": {
+      "enabled": false,
+      "label": "预留槽位：DeepSeek 直连 API",
+      "ecosystem": "DeepSeek Official API (MCP)",
+      "role": "默认关闭，后续充值直连 API 后一键启用"
+    },
+    "claude_auto": {
+      "enabled": false,
+      "label": "Claude 自动流水线开关",
+      "ecosystem": "Anthropic Claude (Manual Only)",
+      "role": "默认关闭（防刷爆周配额），仅保留用户手动终审"
+    }
+  }
 }

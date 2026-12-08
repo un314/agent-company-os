@@ -17,6 +17,8 @@ from typing import Any
 
 DEFAULT_LEDGER_PATH = Path(r"D:\智能体公司\_同步\tasks_v03.json")
 DEFAULT_BOARD_PATH = Path(r"D:\智能体公司\04_工作面\v0.3_任务总看板.md")
+DEFAULT_LOCAL_CONFIG = Path(r"D:\智能体公司\08_机房\配置\company_config.local.json")
+DEFAULT_TEMPLATE_CONFIG = Path(r"D:\智能体公司\08_机房\配置\company_config.template.json")
 
 VALID_RISKS = ("L1", "L2", "L3")
 VALID_STATUSES = (
@@ -81,14 +83,76 @@ def load_ledger(path: Path) -> dict[str, Any]:
     return data
 
 
-def save_ledger(data: dict[str, Any], ledger_path: Path, board_path: Path) -> None:
+def resolve_config_path(config_path: Path | None = None) -> Path | None:
+    if config_path is not None:
+        return config_path
+    if DEFAULT_LOCAL_CONFIG.exists():
+        return DEFAULT_LOCAL_CONFIG
+    if DEFAULT_TEMPLATE_CONFIG.exists():
+        return DEFAULT_TEMPLATE_CONFIG
+    return None
+
+
+def load_hands_registry(config_path: Path | None = None) -> dict[str, dict[str, Any]]:
+    resolved = resolve_config_path(config_path)
+    if resolved is None or not resolved.exists():
+        return {}
+    try:
+        data = json.loads(resolved.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    hands = data.get("hands") if isinstance(data, dict) else None
+    return hands if isinstance(hands, dict) else {}
+
+
+def format_hands_summary_line(hands: dict[str, dict[str, Any]]) -> str:
+    if not hands:
+        return "> 活跃手开关：_未加载 hands 配置_"
+    enabled_ids = [hid for hid, m in hands.items() if m.get("enabled")]
+    disabled_ids = [hid for hid, m in hands.items() if not m.get("enabled")]
+    on_str = ", ".join(f"`{h}`" for h in enabled_ids) if enabled_ids else "无"
+    off_str = ", ".join(f"`{h}`" for h in disabled_ids) if disabled_ids else "无"
+    return f"> 活跃手开关（`{len(enabled_ids)}/{len(hands)}` 在岗）：✅ {on_str} ｜ ⏸️ 关闭：{off_str}"
+
+
+def check_hand_allowed(
+    candidates: tuple[tuple[str, str | None], ...],
+    config_path: Path | None,
+    force: bool,
+) -> str | None:
+    if force:
+        return None
+    hands = load_hands_registry(config_path)
+    if not hands:
+        return None
+    active_ids = [hid for hid, m in hands.items() if m.get("enabled")]
+    for field_name, raw_val in candidates:
+        if not raw_val:
+            continue
+        key = raw_val.strip()
+        if key in hands and not hands[key].get("enabled", False):
+            label = hands[key].get("label", key)
+            return (
+                f"ERROR: {field_name}='{key}' ({label}) is DISABLED in hands registry "
+                f"(exit 3). Active hands: {', '.join(active_ids) if active_ids else '(none)'}. "
+                f"Use --force-disabled-hand to override."
+            )
+    return None
+
+
+def save_ledger(
+    data: dict[str, Any],
+    ledger_path: Path,
+    board_path: Path,
+    config_path: Path | None = None,
+) -> None:
     data["updated_at"] = now_iso()
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
     ledger_path.write_text(
         json.dumps(data, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-    render_board(data, board_path)
+    render_board(data, board_path, config_path=config_path)
 
 
 def next_task_id(tasks: list[dict[str, Any]], date_str: str | None = None) -> str:
@@ -115,9 +179,10 @@ def format_checklist_progress(checklist: list[dict[str, Any]]) -> str:
     return f"{done}/{len(checklist)}"
 
 
-def render_board(data: dict[str, Any], board_path: Path) -> None:
+def render_board(data: dict[str, Any], board_path: Path, config_path: Path | None = None) -> None:
     tasks: list[dict[str, Any]] = data.get("tasks", [])
     updated_at = data.get("updated_at", now_iso())
+    hands_line = format_hands_summary_line(load_hands_registry(config_path))
 
     counts = {s: 0 for s in VALID_STATUSES}
     for task in tasks:
@@ -133,7 +198,8 @@ def render_board(data: dict[str, Any], board_path: Path) -> None:
         "",
         f"> 数据源：`D:\\智能体公司\\_同步\\tasks_v03.json`  ",
         f"> 最近更新：`{updated_at}`  ",
-        f"> 总计：`{len(tasks)}` ｜ 执行中：`{counts['in_progress']}` ｜ 待审批：`{counts['pending_approval']}` ｜ 待执行：`{counts['queued']}` ｜ 阻塞：`{counts['blocked']}` ｜ 已交付：`{counts['delivered']}`",
+        f"> 总计：`{len(tasks)}` ｜ 执行中：`{counts['in_progress']}` ｜ 待审批：`{counts['pending_approval']}` ｜ 待执行：`{counts['queued']}` ｜ 阻塞：`{counts['blocked']}` ｜ 已交付：`{counts['delivered']}`  ",
+        hands_line,
         "",
         "---",
         "",
@@ -214,6 +280,15 @@ def find_task(data: dict[str, Any], task_id: str) -> dict[str, Any] | None:
 
 
 def cmd_create(args: argparse.Namespace) -> int:
+    err = check_hand_allowed(
+        (("owner", args.owner), ("hand", args.hand)),
+        args.config,
+        args.force_disabled_hand,
+    )
+    if err:
+        print(err, file=sys.stderr)
+        return 3
+
     data = load_ledger(args.ledger)
     tid = next_task_id(data["tasks"])
     ts = now_iso()
@@ -254,7 +329,7 @@ def cmd_create(args: argparse.Namespace) -> int:
     }
 
     data["tasks"].append(task)
-    save_ledger(data, args.ledger, args.board)
+    save_ledger(data, args.ledger, args.board, config_path=args.config)
 
     if args.json:
         print(json.dumps(task, ensure_ascii=False, indent=2))
@@ -264,6 +339,15 @@ def cmd_create(args: argparse.Namespace) -> int:
 
 
 def cmd_update(args: argparse.Namespace) -> int:
+    err = check_hand_allowed(
+        (("hand", args.hand), ("owner", args.owner)),
+        args.config,
+        args.force_disabled_hand,
+    )
+    if err:
+        print(err, file=sys.stderr)
+        return 3
+
     data = load_ledger(args.ledger)
     task = find_task(data, args.id)
     if not task:
@@ -299,7 +383,7 @@ def cmd_update(args: argparse.Namespace) -> int:
         }
     )
 
-    save_ledger(data, args.ledger, args.board)
+    save_ledger(data, args.ledger, args.board, config_path=args.config)
 
     if args.json:
         print(json.dumps(task, ensure_ascii=False, indent=2))
@@ -425,26 +509,30 @@ def cmd_delete(args: argparse.Namespace) -> int:
     if len(data["tasks"]) == before:
         print(f"ERROR: task not found: {args.id}", file=sys.stderr)
         return 1
-    save_ledger(data, args.ledger, args.board)
+    save_ledger(data, args.ledger, args.board, config_path=args.config)
     print(f"DELETED {args.id}")
     return 0
 
 
 def cmd_render(args: argparse.Namespace) -> int:
     data = load_ledger(args.ledger)
-    save_ledger(data, args.ledger, args.board)
+    save_ledger(data, args.ledger, args.board, config_path=args.config)
     print(f"RENDERED {args.board}")
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
+    shared = argparse.ArgumentParser(add_help=False)
+    shared.add_argument("--config", type=Path, default=argparse.SUPPRESS, help="Path to company_config JSON for hands registry")
+
     parser = argparse.ArgumentParser(description="v0.3 Task Ledger CLI")
     parser.add_argument("--ledger", type=Path, default=DEFAULT_LEDGER_PATH, help="Path to tasks_v03.json")
     parser.add_argument("--board", type=Path, default=DEFAULT_BOARD_PATH, help="Path to v0.3_任务总看板.md")
+    parser.add_argument("--config", type=Path, default=None, help="Path to company_config JSON for hands registry")
 
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_create = sub.add_parser("create", help="Create a new task")
+    p_create = sub.add_parser("create", parents=[shared], help="Create a new task")
     p_create.add_argument("--title", required=True, help="Task title")
     p_create.add_argument("--risk", choices=VALID_RISKS, default="L1", help="Risk level")
     p_create.add_argument("--owner", default="Gemini4Neon", help="Task owner")
@@ -454,10 +542,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_create.add_argument("--source", default="cli", help="Intake source")
     p_create.add_argument("--status", choices=VALID_STATUSES, default=None, help="Initial status override")
     p_create.add_argument("--note", default="", help="Initial note")
+    p_create.add_argument("--force-disabled-hand", action="store_true", help="Allow disabled hand/owner")
     p_create.add_argument("--json", action="store_true", help="Output JSON")
     p_create.set_defaults(func=cmd_create)
 
-    p_update = sub.add_parser("update", help="Update an existing task")
+    p_update = sub.add_parser("update", parents=[shared], help="Update an existing task")
     p_update.add_argument("--id", required=True, help="Task ID (TASK-YYYYMMDD-XX)")
     p_update.add_argument("--status", choices=VALID_STATUSES, default=None, help="New status")
     p_update.add_argument("--note", default="", help="Update note")
@@ -465,6 +554,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_update.add_argument("--owner", default=None, help="Owner override")
     p_update.add_argument("--rework-delta", type=int, default=0, help="Increment rework counter")
     p_update.add_argument("--check-index", type=int, default=None, help="1-based checklist item to mark done")
+    p_update.add_argument("--force-disabled-hand", action="store_true", help="Allow disabled hand/owner")
     p_update.add_argument("--json", action="store_true", help="Output JSON")
     p_update.set_defaults(func=cmd_update)
 
@@ -488,7 +578,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_delete.add_argument("--id", required=True, help="Task ID to delete")
     p_delete.set_defaults(func=cmd_delete)
 
-    p_render = sub.add_parser("render", help="Initialize/re-render ledger and board")
+    p_render = sub.add_parser("render", parents=[shared], help="Initialize/re-render ledger and board")
     p_render.set_defaults(func=cmd_render)
 
     return parser
