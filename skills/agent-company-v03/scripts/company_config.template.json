@@ -1,0 +1,14 @@
+{
+  "feishu_webhook_url": "",
+  "feishu_secret": "",
+  "allowed_feishu_open_ids": [],
+  "clash_exe": "C:\\Program Files\\Clash Verge\\clash-verge.exe",
+  "clash_port": 7897,
+  "antigravity_exe": "C:\\Users\\dizey\\AppData\\Local\\Programs\\Antigravity\\Antigravity.exe",
+  "ollama_endpoint": "http://127.0.0.1:11434",
+  "ollama_model": "qwen2.5:3b",
+  "work_hours": "08:00-22:00",
+  "max_subagents_per_task": 3,
+  "max_rework_rounds": 2,
+  "claude_auto_enabled": false
+}

@@ -1,0 +1,477 @@
+#!/usr/bin/env python3
+"""
+v0.3 GitHub & Local Plugin-Vault Scout (zero external dependencies).
+
+Searches 4 sources before building any new tool or workflow:
+1. D:\\github专用仓库\\plugin-vault\\manifest.json
+2. D:\\github专用仓库\\plugin-vault\\skills\\*\\SKILL.md
+3. D:\\智能体公司\\08_机房\\工具\\v0.3\\*
+4. Live GitHub repositories via `gh search repos` (with 127.0.0.1:7897 proxy fallback)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+DEFAULT_VAULT_ROOT = Path(r"D:\github专用仓库\plugin-vault")
+DEFAULT_V03_DIR = Path(r"D:\智能体公司\08_机房\工具\v0.3")
+FETCH_SCRIPT_PATH = DEFAULT_VAULT_ROOT / "scripts" / "fetch-project.ps1"
+PROXY_URL = "http://127.0.0.1:7897"
+
+
+def configure_stdio() -> None:
+    """Ensure UTF-8 stdout/stderr on Windows PowerShell 5.1."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+def tokenize_query(query: str) -> list[str]:
+    """Split query on whitespace into unique lowercased tokens while preserving order."""
+    seen: set[str] = set()
+    tokens: list[str] = []
+    for raw in query.split():
+        tok = raw.strip().lower()
+        if tok and tok not in seen:
+            seen.add(tok)
+            tokens.append(tok)
+    return tokens
+
+
+def score_tokens(tokens: list[str], *fields: str) -> int:
+    """Count how many query tokens appear case-insensitively across the provided fields."""
+    if not tokens:
+        return 0
+    combined = " ".join(f for f in fields if f).lower()
+    if not combined:
+        return 0
+    return sum(1 for tok in tokens if tok in combined)
+
+
+def is_port_open(host: str = "127.0.0.1", port: int = 7897, timeout: float = 0.5) -> bool:
+    """Check quickly whether local proxy port is listening."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def fetch_command_for(repo: str) -> str:
+    """Build exact PowerShell fetch-project command for an owner/repo."""
+    return (
+        f"powershell -ExecutionPolicy Bypass -File {FETCH_SCRIPT_PATH} "
+        f"-Repo {repo}"
+    )
+
+
+def clean_command() -> str:
+    """Build exact PowerShell cleanup command for temporary fetched projects."""
+    return f"powershell -ExecutionPolicy Bypass -File {FETCH_SCRIPT_PATH} -Clean"
+
+
+def search_manifest(
+    manifest_path: Path,
+    tokens: list[str],
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Search plugin-vault manifest.json entries."""
+    if not manifest_path.exists():
+        return []
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, json.JSONDecodeError):
+        return []
+
+    plugins = data.get("plugins", [])
+    if not isinstance(plugins, list):
+        return []
+
+    hits: list[tuple[tuple[int, int, str], dict[str, Any]]] = []
+    for entry in plugins:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name", "")).strip()
+        upstream = str(entry.get("upstream", "")).strip()
+        category = str(entry.get("category") or entry.get("cat") or "").strip()
+        desc = str(
+            entry.get("desc")
+            or entry.get("notes")
+            or entry.get("description")
+            or ""
+        ).strip()
+
+        score = score_tokens(tokens, name, upstream, category, desc)
+        if score <= 0:
+            continue
+
+        name_hits = score_tokens(tokens, name)
+        item: dict[str, Any] = {
+            "source": "manifest",
+            "name": name,
+            "upstream": upstream,
+            "category": category,
+            "desc": desc,
+            "local": str(entry.get("local", "")).strip(),
+            "score": score,
+        }
+        if upstream:
+            item["fetch_command"] = fetch_command_for(upstream)
+        hits.append(((score, name_hits, name.lower()), item))
+
+    hits.sort(key=lambda pair: (-pair[0][0], -pair[0][1], pair[0][2]))
+    return [item for _, item in hits[:limit]]
+
+
+def parse_skill_frontmatter(skill_md: Path) -> tuple[str, str]:
+    """Extract YAML frontmatter name and description from a SKILL.md file."""
+    try:
+        text = skill_md.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "", ""
+
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return "", ""
+
+    fm_lines: list[str] = []
+    for line in lines[1:80]:
+        if line.strip() == "---":
+            break
+        fm_lines.append(line)
+
+    name = ""
+    desc = ""
+    i = 0
+    while i < len(fm_lines):
+        line = fm_lines[i]
+        m_name = re.match(r"^\s*name:\s*(.+?)\s*$", line)
+        if m_name and not name:
+            name = m_name.group(1).strip().strip('"').strip("'")
+            i += 1
+            continue
+
+        m_desc = re.match(r"^\s*description:\s*(.*?)\s*$", line)
+        if m_desc and not desc:
+            raw_val = m_desc.group(1).strip()
+            if raw_val in (">-", ">", "|-", "|"):
+                block_parts: list[str] = []
+                i += 1
+                while i < len(fm_lines):
+                    nxt = fm_lines[i]
+                    if nxt.startswith((" ", "\t")) or not nxt.strip():
+                        if nxt.strip():
+                            block_parts.append(nxt.strip())
+                        i += 1
+                    else:
+                        break
+                desc = " ".join(block_parts)
+                continue
+            desc = raw_val.strip('"').strip("'")
+        i += 1
+
+    return name, desc
+
+
+def search_vault_skills(
+    skills_dir: Path,
+    tokens: list[str],
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Search plugin-vault/skills/*/SKILL.md files."""
+    if not skills_dir.exists():
+        return []
+
+    hits: list[tuple[tuple[int, int, str], dict[str, Any]]] = []
+    for child in sorted(skills_dir.iterdir(), key=lambda p: p.name.lower()):
+        if not child.is_dir() or child.name.startswith("."):
+            continue
+        skill_md = child / "SKILL.md"
+        if not skill_md.exists():
+            continue
+
+        fm_name, fm_desc = parse_skill_frontmatter(skill_md)
+        score = score_tokens(tokens, child.name, fm_name, fm_desc)
+        if score <= 0:
+            continue
+
+        dir_hits = score_tokens(tokens, child.name, fm_name)
+        hits.append(
+            (
+                (score, dir_hits, child.name.lower()),
+                {
+                    "source": "vault_skill",
+                    "dir_name": child.name,
+                    "name": fm_name or child.name,
+                    "description": fm_desc,
+                    "path": str(skill_md),
+                    "score": score,
+                },
+            )
+        )
+
+    hits.sort(key=lambda pair: (-pair[0][0], -pair[0][1], pair[0][2]))
+    return [item for _, item in hits[:limit]]
+
+
+def extract_top_doc(file_path: Path, max_lines: int = 40) -> str:
+    """Read leading docstring/comment summary from a script file."""
+    try:
+        lines = file_path.read_text(encoding="utf-8", errors="replace").splitlines()[:max_lines]
+    except OSError:
+        return ""
+    snippet_lines: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#!"):
+            continue
+        snippet_lines.append(stripped)
+    return " ".join(snippet_lines)[:500]
+
+
+def search_local_v03(
+    v03_dir: Path,
+    tokens: list[str],
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Search local v0.3 tools by filename and top docstring/comments."""
+    if not v03_dir.exists():
+        return []
+
+    hits: list[tuple[tuple[int, int, str], dict[str, Any]]] = []
+    for child in sorted(v03_dir.iterdir(), key=lambda p: p.name.lower()):
+        if not child.is_file() or child.suffix.lower() in {".pyc", ".pyo"}:
+            continue
+        top_doc = extract_top_doc(child)
+        score = score_tokens(tokens, child.name, top_doc)
+        if score <= 0:
+            continue
+        name_hits = score_tokens(tokens, child.name)
+        hits.append(
+            (
+                (score, name_hits, child.name.lower()),
+                {
+                    "source": "local_v03",
+                    "filename": child.name,
+                    "path": str(child),
+                    "summary": top_doc[:200],
+                    "score": score,
+                },
+            )
+        )
+
+    hits.sort(key=lambda pair: (-pair[0][0], -pair[0][1], pair[0][2]))
+    return [item for _, item in hits[:limit]]
+
+
+def run_gh_search(query: str, limit: int, timeout: int = 20) -> tuple[list[dict[str, Any]], str, str]:
+    """Query live GitHub repos via `gh search repos`, falling back to 127.0.0.1:7897 if needed."""
+    cmd = [
+        "gh",
+        "search",
+        "repos",
+        query,
+        "--sort",
+        "stars",
+        "--limit",
+        str(limit),
+        "--json",
+        "fullName,description,stargazersCount,url,updatedAt",
+    ]
+
+    def _invoke(env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            env=env,
+        )
+
+    last_err = ""
+    try:
+        res = _invoke()
+        if res.returncode == 0:
+            raw = json.loads(res.stdout or "[]")
+            return _format_gh_repos(raw), "ok", ""
+        last_err = (res.stderr or res.stdout or f"gh exited {res.returncode}").strip()
+    except FileNotFoundError:
+        return [], "error", "gh CLI not found in PATH"
+    except (subprocess.TimeoutExpired, OSError, json.JSONDecodeError) as exc:
+        last_err = str(exc)
+
+    if is_port_open("127.0.0.1", 7897):
+        proxy_env = os.environ.copy()
+        if (
+            proxy_env.get("HTTP_PROXY") != PROXY_URL
+            or proxy_env.get("HTTPS_PROXY") != PROXY_URL
+        ):
+            proxy_env["HTTP_PROXY"] = PROXY_URL
+            proxy_env["HTTPS_PROXY"] = PROXY_URL
+            try:
+                res = _invoke(env=proxy_env)
+                if res.returncode == 0:
+                    raw = json.loads(res.stdout or "[]")
+                    return _format_gh_repos(raw), "ok_via_proxy", ""
+                last_err = (res.stderr or res.stdout or f"gh exited {res.returncode}").strip()
+            except (subprocess.TimeoutExpired, OSError, json.JSONDecodeError) as exc:
+                last_err = str(exc)
+
+    return [], "error", last_err or "GitHub search failed"
+
+
+def _format_gh_repos(raw: Any) -> list[dict[str, Any]]:
+    """Normalize `gh search repos` JSON items and attach fetch commands."""
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for repo in raw:
+        if not isinstance(repo, dict):
+            continue
+        full_name = str(repo.get("fullName", "")).strip()
+        item: dict[str, Any] = {
+            "source": "github",
+            "fullName": full_name,
+            "description": str(repo.get("description") or "").strip(),
+            "stargazersCount": int(repo.get("stargazersCount") or 0),
+            "url": str(repo.get("url") or "").strip(),
+            "updatedAt": str(repo.get("updatedAt") or "").strip(),
+        }
+        if full_name:
+            item["fetch_command"] = fetch_command_for(full_name)
+        out.append(item)
+    return out
+
+
+def format_text_report(payload: dict[str, Any]) -> str:
+    """Render concise human-readable scout output."""
+    lines: list[str] = [
+        f"=== GitHub & Plugin-Vault Scout: query={payload['query']!r} (limit={payload['limit']}) ==="
+    ]
+    sources = payload["sources"]
+
+    manifest_hits = sources["manifest"]
+    lines.append(f"\n[1] plugin-vault/manifest.json ({len(manifest_hits)} hit(s))")
+    if not manifest_hits:
+        lines.append("  (none)")
+    for item in manifest_hits:
+        lines.append(
+            f"  - {item['name']} (score={item['score']}, cat={item['category'] or '-'}, "
+            f"local={item['local'] or '-'}): {item['desc']}"
+        )
+        if item.get("fetch_command"):
+            lines.append(f"    拉取: {item['fetch_command']}")
+
+    skill_hits = sources["vault_skills"]
+    lines.append(f"\n[2] plugin-vault/skills/*/SKILL.md ({len(skill_hits)} hit(s))")
+    if not skill_hits:
+        lines.append("  (none)")
+    for item in skill_hits:
+        desc_short = item["description"][:140] + ("..." if len(item["description"]) > 140 else "")
+        lines.append(f"  - {item['dir_name']} (score={item['score']}): {desc_short}")
+
+    local_hits = sources["local_v03"]
+    lines.append(f"\n[3] 08_机房/工具/v0.3/ ({len(local_hits)} hit(s))")
+    if not local_hits:
+        lines.append("  (none)")
+    for item in local_hits:
+        lines.append(f"  - {item['filename']} (score={item['score']}): {item['path']}")
+
+    gh_hits = sources["github"]
+    lines.append(
+        f"\n[4] Live GitHub (`gh search repos`, status={payload['github_status']}) ({len(gh_hits)} hit(s))"
+    )
+    if payload.get("github_error"):
+        lines.append(f"  [WARN] {payload['github_error']}")
+    if not gh_hits:
+        lines.append("  (none)")
+    for item in gh_hits:
+        desc_short = item["description"][:120] + ("..." if len(item["description"]) > 120 else "")
+        lines.append(
+            f"  - {item['fullName']} (★{item['stargazersCount']}): {desc_short}"
+        )
+        if item.get("fetch_command"):
+            lines.append(f"    拉取: {item['fetch_command']}")
+
+    lines.append(f"\n[清理临时仓库] {payload['clean_command']}")
+    return "\n".join(lines)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Search local plugin-vault, v0.3 tools, and live GitHub before building."
+    )
+    parser.add_argument("--query", required=True, help="Search keywords (whitespace-separated)")
+    parser.add_argument("--limit", type=int, default=5, help="Max results per source (default: 5)")
+    parser.add_argument("--json", action="store_true", help="Output JSON")
+    parser.add_argument(
+        "--vault-root",
+        type=Path,
+        default=DEFAULT_VAULT_ROOT,
+        help="Override plugin-vault root directory",
+    )
+    parser.add_argument(
+        "--v03-dir",
+        type=Path,
+        default=DEFAULT_V03_DIR,
+        help="Override local v0.3 tools directory",
+    )
+    return parser
+
+
+def main() -> int:
+    configure_stdio()
+    parser = build_parser()
+    args = parser.parse_args()
+
+    query = args.query.strip()
+    if not query:
+        print("ERROR: --query must not be empty.", file=sys.stderr)
+        return 2
+    if args.limit < 1:
+        print("ERROR: --limit must be >= 1.", file=sys.stderr)
+        return 2
+
+    tokens = tokenize_query(query)
+    manifest_hits = search_manifest(args.vault_root / "manifest.json", tokens, args.limit)
+    skill_hits = search_vault_skills(args.vault_root / "skills", tokens, args.limit)
+    local_hits = search_local_v03(args.v03_dir, tokens, args.limit)
+    gh_hits, gh_status, gh_err = run_gh_search(query, args.limit)
+
+    payload: dict[str, Any] = {
+        "query": query,
+        "limit": args.limit,
+        "tokens": tokens,
+        "sources": {
+            "manifest": manifest_hits,
+            "vault_skills": skill_hits,
+            "local_v03": local_hits,
+            "github": gh_hits,
+        },
+        "github_status": gh_status,
+        "github_error": gh_err,
+        "clean_command": clean_command(),
+    }
+
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(format_text_report(payload))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

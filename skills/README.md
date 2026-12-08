@@ -1,4 +1,4 @@
-﻿# 我的 Trae 技能库
+# 我的 Trae 技能库
 
 本仓库备份本机 `C:\Users\dizey\.trae-cn\skills\` 下的全部技能，每个技能一个独立文件夹。
 
@@ -6,6 +6,7 @@
 
 - `acctedu-budget-assistant` — Fill acctedu budget and approval tables through the Smart Cloud Homework Assistant V3 bookmark. Use when the user says 已打开 or 接管, or asks to fill 预算 or 审批 tables. Do not use for unrelated spreadsheets.
 - `agency-agents` — 299 个专业角色代理（工程、设计、营销、财务、产品、研究、安全等 19 个部门）。当用户要求以某个专家身份工作，或需要特定领域专家介入时使用。
+- `agent-company-v03` — Personal agent company v0.3 deterministic toolkit: task ledger, Feishu card notifier, Trae-to-Antigravity launcher, local Ollama compressor, GitHub scout, and vault codifier.
 - `agile-pm-workflow` — Guides novice PMs through a 7-step agile workflow: dialogue-based requirement gathering, drafting PRD skeleton, HTML prototype creation (via frontend-design), mermaid flowcharts, and final PRD with iframe slices.
 - `algorithmic-art` — Creating algorithmic art using p5.js with seeded randomness and interactive parameter exploration. Use this when users request creating art using code, generative art, algorithmic art, flow fields, or particle systems. Create original algorithmic art rather than copying existing artists' work to avoid copyright violations.
 - `alipay-aipay` — >-
@@ -42,8 +43,8 @@
 - `using-git-worktrees` — Use when starting feature work that needs isolation from current workspace or before executing implementation plans - ensures an isolated workspace exists via native tools or git worktree fallback
 - `using-superpowers` — Use when starting any conversation - establishes how to find and use skills, requiring skill invocation before ANY response including clarifying questions
 - `verification-before-completion` — Use when about to claim work is complete, fixed, or passing, before committing or creating PRs - requires running verification commands and confirming output before making any success claims; evidence before assertions always
-- `webapp-testing` — Toolkit for interacting with and testing local web applications using Playwright. Supports verifying frontend functionality, debugging UI behavior, capturing browser screenshots, and viewing browser logs.
 - `web-artifacts-builder` — Suite of tools for creating elaborate, multi-component claude.ai HTML artifacts using modern frontend web technologies (React, Tailwind CSS, shadcn/ui). Use for complex artifacts requiring state management, routing, or shadcn/ui components - not for simple single-file HTML/JSX artifacts.
+- `webapp-testing` — Toolkit for interacting with and testing local web applications using Playwright. Supports verifying frontend functionality, debugging UI behavior, capturing browser screenshots, and viewing browser logs.
 - `writing-plans` — Use when you have a spec or requirements for a multi-step task, before touching code
 - `writing-skills` — Use when creating new skills, editing existing skills, or verifying skills work before deployment
 

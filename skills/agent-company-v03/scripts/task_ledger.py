@@ -1,0 +1,505 @@
+#!/usr/bin/env python3
+"""
+v0.3 Personal Agent Company Task Ledger (zero external dependencies).
+
+Single source of truth: D:\\智能体公司\\_同步\\tasks_v03.json
+Auto-rendered dashboard: D:\\智能体公司\\04_工作面\\v0.3_任务总看板.md
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+DEFAULT_LEDGER_PATH = Path(r"D:\智能体公司\_同步\tasks_v03.json")
+DEFAULT_BOARD_PATH = Path(r"D:\智能体公司\04_工作面\v0.3_任务总看板.md")
+
+VALID_RISKS = ("L1", "L2", "L3")
+VALID_STATUSES = (
+    "queued",
+    "pending_approval",
+    "in_progress",
+    "review",
+    "delivered",
+    "blocked",
+    "cancelled",
+)
+
+STATUS_LABELS = {
+    "queued": "待执行",
+    "pending_approval": "待人工审批",
+    "in_progress": "执行中",
+    "review": "待验收",
+    "delivered": "已交付",
+    "blocked": "阻塞/待接管",
+    "cancelled": "已取消",
+}
+
+
+def configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+def now_iso() -> str:
+    return dt.datetime.now().astimezone().replace(microsecond=0).isoformat()
+
+
+def today_compact() -> str:
+    return dt.datetime.now().strftime("%Y%m%d")
+
+
+def today_iso() -> str:
+    return dt.datetime.now().strftime("%Y-%m-%d")
+
+
+def empty_ledger() -> dict[str, Any]:
+    return {
+        "schema_version": "0.3",
+        "updated_at": now_iso(),
+        "tasks": [],
+    }
+
+
+def load_ledger(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return empty_ledger()
+    raw = path.read_text(encoding="utf-8")
+    if not raw.strip():
+        return empty_ledger()
+    data = json.loads(raw)
+    if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
+        raise ValueError(f"Invalid ledger format in {path}")
+    return data
+
+
+def save_ledger(data: dict[str, Any], ledger_path: Path, board_path: Path) -> None:
+    data["updated_at"] = now_iso()
+    ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    ledger_path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    render_board(data, board_path)
+
+
+def next_task_id(tasks: list[dict[str, Any]], date_str: str | None = None) -> str:
+    prefix = f"TASK-{date_str or today_compact()}-"
+    max_seq = 0
+    for task in tasks:
+        tid = str(task.get("id", ""))
+        if tid.startswith(prefix):
+            suffix = tid[len(prefix) :]
+            if suffix.isdigit():
+                max_seq = max(max_seq, int(suffix))
+    return f"{prefix}{max_seq + 1:02d}"
+
+
+def escape_md(value: Any) -> str:
+    text = str(value if value is not None else "")
+    return text.replace("|", "\\|").replace("\r", " ").replace("\n", " ").strip()
+
+
+def format_checklist_progress(checklist: list[dict[str, Any]]) -> str:
+    if not checklist:
+        return "-"
+    done = sum(1 for item in checklist if item.get("done"))
+    return f"{done}/{len(checklist)}"
+
+
+def render_board(data: dict[str, Any], board_path: Path) -> None:
+    tasks: list[dict[str, Any]] = data.get("tasks", [])
+    updated_at = data.get("updated_at", now_iso())
+
+    counts = {s: 0 for s in VALID_STATUSES}
+    for task in tasks:
+        st = task.get("status", "queued")
+        counts[st] = counts.get(st, 0) + 1
+
+    active_statuses = {"queued", "pending_approval", "in_progress", "review", "blocked"}
+    active_tasks = [t for t in tasks if t.get("status") in active_statuses]
+    closed_tasks = [t for t in tasks if t.get("status") not in active_statuses]
+
+    lines: list[str] = [
+        "# v0.3 任务总看板（自动渲染，请勿手工修改）",
+        "",
+        f"> 数据源：`D:\\智能体公司\\_同步\\tasks_v03.json`  ",
+        f"> 最近更新：`{updated_at}`  ",
+        f"> 总计：`{len(tasks)}` ｜ 执行中：`{counts['in_progress']}` ｜ 待审批：`{counts['pending_approval']}` ｜ 待执行：`{counts['queued']}` ｜ 阻塞：`{counts['blocked']}` ｜ 已交付：`{counts['delivered']}`",
+        "",
+        "---",
+        "",
+        "## 一、进行中与待处理任务",
+        "",
+    ]
+
+    if not active_tasks:
+        lines.append("_当前无进行中或待处理任务。_")
+        lines.append("")
+    else:
+        lines.extend(
+            [
+                "| 任务编号 | 标题 | 风险 | 状态 | 负责人 | 当前执行手 | 检查项 | 更新时间 |",
+                "|---|---|---|---|---|---|---|---|",
+            ]
+        )
+        for task in active_tasks:
+            st = task.get("status", "queued")
+            st_label = f"{STATUS_LABELS.get(st, st)} (`{st}`)"
+            lines.append(
+                "| {id} | {title} | {risk} | {status} | {owner} | {hand} | {chk} | {upd} |".format(
+                    id=escape_md(task.get("id")),
+                    title=escape_md(task.get("title")),
+                    risk=escape_md(task.get("risk")),
+                    status=escape_md(st_label),
+                    owner=escape_md(task.get("owner") or "-"),
+                    hand=escape_md(task.get("hand") or "-"),
+                    chk=escape_md(format_checklist_progress(task.get("checklist", []))),
+                    upd=escape_md(task.get("updated_at") or "-"),
+                )
+            )
+        lines.append("")
+
+    lines.extend(
+        [
+            "## 二、已交付与归档任务",
+            "",
+        ]
+    )
+
+    if not closed_tasks:
+        lines.append("_暂无已交付或已取消任务。_")
+        lines.append("")
+    else:
+        lines.extend(
+            [
+                "| 任务编号 | 标题 | 风险 | 状态 | 负责人 | 执行手 | 返工次数 | 更新时间 |",
+                "|---|---|---|---|---|---|---|---|",
+            ]
+        )
+        for task in closed_tasks[-20:][::-1]:
+            st = task.get("status", "delivered")
+            st_label = f"{STATUS_LABELS.get(st, st)} (`{st}`)"
+            lines.append(
+                "| {id} | {title} | {risk} | {status} | {owner} | {hand} | {rework} | {upd} |".format(
+                    id=escape_md(task.get("id")),
+                    title=escape_md(task.get("title")),
+                    risk=escape_md(task.get("risk")),
+                    status=escape_md(st_label),
+                    owner=escape_md(task.get("owner") or "-"),
+                    hand=escape_md(task.get("hand") or "-"),
+                    rework=escape_md(task.get("rework_rounds", 0)),
+                    upd=escape_md(task.get("updated_at") or "-"),
+                )
+            )
+        lines.append("")
+
+    board_path.parent.mkdir(parents=True, exist_ok=True)
+    board_path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def find_task(data: dict[str, Any], task_id: str) -> dict[str, Any] | None:
+    for task in data.get("tasks", []):
+        if task.get("id") == task_id:
+            return task
+    return None
+
+
+def cmd_create(args: argparse.Namespace) -> int:
+    data = load_ledger(args.ledger)
+    tid = next_task_id(data["tasks"])
+    ts = now_iso()
+
+    checklist_items: list[dict[str, Any]] = []
+    if args.checklist:
+        for raw_item in args.checklist.split(";"):
+            text = raw_item.strip()
+            if text:
+                checklist_items.append({"text": text, "done": False})
+
+    initial_status = args.status
+    if not initial_status:
+        initial_status = "pending_approval" if args.risk in ("L2", "L3") else "queued"
+
+    task: dict[str, Any] = {
+        "id": tid,
+        "title": args.title.strip(),
+        "risk": args.risk,
+        "status": initial_status,
+        "owner": args.owner.strip(),
+        "hand": args.hand.strip() if args.hand else "H5-Gemini4Neon",
+        "sender_id": args.sender.strip() if args.sender else "",
+        "source": args.source.strip() if args.source else "cli",
+        "rework_rounds": 0,
+        "checklist": checklist_items,
+        "created_at": ts,
+        "updated_at": ts,
+        "history": [
+            {
+                "at": ts,
+                "action": "created",
+                "status": initial_status,
+                "hand": args.hand.strip() if args.hand else "H5-Gemini4Neon",
+                "note": args.note.strip() if args.note else "任务建档",
+            }
+        ],
+    }
+
+    data["tasks"].append(task)
+    save_ledger(data, args.ledger, args.board)
+
+    if args.json:
+        print(json.dumps(task, ensure_ascii=False, indent=2))
+    else:
+        print(f"CREATED {tid} | risk={task['risk']} | status={task['status']} | owner={task['owner']}")
+    return 0
+
+
+def cmd_update(args: argparse.Namespace) -> int:
+    data = load_ledger(args.ledger)
+    task = find_task(data, args.id)
+    if not task:
+        print(f"ERROR: task not found: {args.id}", file=sys.stderr)
+        return 1
+
+    ts = now_iso()
+    if args.status:
+        task["status"] = args.status
+    if args.hand:
+        task["hand"] = args.hand.strip()
+    if args.owner:
+        task["owner"] = args.owner.strip()
+    if args.rework_delta:
+        task["rework_rounds"] = max(0, int(task.get("rework_rounds", 0)) + args.rework_delta)
+    if args.check_index is not None:
+        idx = args.check_index - 1
+        chk = task.get("checklist", [])
+        if 0 <= idx < len(chk):
+            chk[idx]["done"] = True
+        else:
+            print(f"ERROR: checklist index out of range: {args.check_index}", file=sys.stderr)
+            return 1
+
+    task["updated_at"] = ts
+    task.setdefault("history", []).append(
+        {
+            "at": ts,
+            "action": "updated",
+            "status": task["status"],
+            "hand": task.get("hand", ""),
+            "note": args.note.strip() if args.note else "",
+        }
+    )
+
+    save_ledger(data, args.ledger, args.board)
+
+    if args.json:
+        print(json.dumps(task, ensure_ascii=False, indent=2))
+    else:
+        print(f"UPDATED {task['id']} | status={task['status']} | hand={task['hand']}")
+    return 0
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    data = load_ledger(args.ledger)
+    tasks = data.get("tasks", [])
+    if args.status:
+        tasks = [t for t in tasks if t.get("status") == args.status]
+    if args.risk:
+        tasks = [t for t in tasks if t.get("risk") == args.risk]
+
+    if args.json:
+        print(json.dumps(tasks, ensure_ascii=False, indent=2))
+        return 0
+
+    if not tasks:
+        print("No tasks found.")
+        return 0
+
+    for t in tasks:
+        print(
+            f"{t['id']} | {t['risk']} | {t['status']:<16} | {t.get('owner', '-')} | "
+            f"{t.get('hand', '-')} | {t['title']}"
+        )
+    return 0
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    data = load_ledger(args.ledger)
+    task = find_task(data, args.id)
+    if not task:
+        print(f"ERROR: task not found: {args.id}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(task, ensure_ascii=False, indent=2))
+        return 0
+
+    print(f"ID       : {task['id']}")
+    print(f"Title    : {task['title']}")
+    print(f"Risk     : {task['risk']}")
+    print(f"Status   : {task['status']} ({STATUS_LABELS.get(task['status'], task['status'])})")
+    print(f"Owner    : {task.get('owner', '-')}")
+    print(f"Hand     : {task.get('hand', '-')}")
+    print(f"Rework   : {task.get('rework_rounds', 0)}")
+    print(f"Created  : {task.get('created_at', '-')}")
+    print(f"Updated  : {task.get('updated_at', '-')}")
+    checklist = task.get("checklist", [])
+    if checklist:
+        print("Checklist:")
+        for idx, item in enumerate(checklist, start=1):
+            mark = "x" if item.get("done") else " "
+            print(f"  {idx}. [{mark}] {item.get('text', '')}")
+    history = task.get("history", [])
+    if history:
+        print("History:")
+        for entry in history:
+            print(
+                f"  - {entry.get('at')} [{entry.get('action')}] "
+                f"status={entry.get('status')} hand={entry.get('hand')} note={entry.get('note')}"
+            )
+    return 0
+
+
+def cmd_digest(args: argparse.Namespace) -> int:
+    data = load_ledger(args.ledger)
+    target_date = args.date or today_iso()
+    tasks = data.get("tasks", [])
+
+    by_status = {s: 0 for s in VALID_STATUSES}
+    by_risk = {r: 0 for r in VALID_RISKS}
+    delivered_today = []
+    attention_needed = []
+
+    for t in tasks:
+        st = t.get("status", "queued")
+        rk = t.get("risk", "L1")
+        by_status[st] = by_status.get(st, 0) + 1
+        by_risk[rk] = by_risk.get(rk, 0) + 1
+        if st == "delivered" and str(t.get("updated_at", "")).startswith(target_date):
+            delivered_today.append(t)
+        if st in ("pending_approval", "blocked"):
+            attention_needed.append(t)
+
+    summary = {
+        "date": target_date,
+        "total": len(tasks),
+        "by_status": by_status,
+        "by_risk": by_risk,
+        "delivered_today": [t["id"] for t in delivered_today],
+        "attention_needed": [{"id": t["id"], "status": t["status"], "title": t["title"]} for t in attention_needed],
+    }
+
+    if args.json:
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0
+
+    print(f"=== 智能体公司 v0.3 每日账本汇总 ({target_date}) ===")
+    print(
+        f"总任务: {summary['total']} | 执行中: {by_status['in_progress']} | "
+        f"待审批: {by_status['pending_approval']} | 待执行: {by_status['queued']} | "
+        f"阻塞: {by_status['blocked']} | 已交付: {by_status['delivered']}"
+    )
+    print(f"风险分布: L1={by_risk['L1']}, L2={by_risk['L2']}, L3={by_risk['L3']}")
+    print(f"今日交付: {len(delivered_today)}")
+    for t in delivered_today:
+        print(f"  - {t['id']} {t['title']}")
+    print(f"待人工处理(待审批/阻塞): {len(attention_needed)}")
+    for t in attention_needed:
+        print(f"  - [{t['status']}] {t['id']} {t['title']}")
+    return 0
+
+
+def cmd_delete(args: argparse.Namespace) -> int:
+    data = load_ledger(args.ledger)
+    before = len(data["tasks"])
+    data["tasks"] = [t for t in data["tasks"] if t.get("id") != args.id]
+    if len(data["tasks"]) == before:
+        print(f"ERROR: task not found: {args.id}", file=sys.stderr)
+        return 1
+    save_ledger(data, args.ledger, args.board)
+    print(f"DELETED {args.id}")
+    return 0
+
+
+def cmd_render(args: argparse.Namespace) -> int:
+    data = load_ledger(args.ledger)
+    save_ledger(data, args.ledger, args.board)
+    print(f"RENDERED {args.board}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="v0.3 Task Ledger CLI")
+    parser.add_argument("--ledger", type=Path, default=DEFAULT_LEDGER_PATH, help="Path to tasks_v03.json")
+    parser.add_argument("--board", type=Path, default=DEFAULT_BOARD_PATH, help="Path to v0.3_任务总看板.md")
+
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_create = sub.add_parser("create", help="Create a new task")
+    p_create.add_argument("--title", required=True, help="Task title")
+    p_create.add_argument("--risk", choices=VALID_RISKS, default="L1", help="Risk level")
+    p_create.add_argument("--owner", default="Gemini4Neon", help="Task owner")
+    p_create.add_argument("--hand", default="H5-Gemini4Neon", help="Assigned hand")
+    p_create.add_argument("--checklist", default="", help="Semicolon-separated checklist items")
+    p_create.add_argument("--sender", default="", help="Feishu sender open_id")
+    p_create.add_argument("--source", default="cli", help="Intake source")
+    p_create.add_argument("--status", choices=VALID_STATUSES, default=None, help="Initial status override")
+    p_create.add_argument("--note", default="", help="Initial note")
+    p_create.add_argument("--json", action="store_true", help="Output JSON")
+    p_create.set_defaults(func=cmd_create)
+
+    p_update = sub.add_parser("update", help="Update an existing task")
+    p_update.add_argument("--id", required=True, help="Task ID (TASK-YYYYMMDD-XX)")
+    p_update.add_argument("--status", choices=VALID_STATUSES, default=None, help="New status")
+    p_update.add_argument("--note", default="", help="Update note")
+    p_update.add_argument("--hand", default=None, help="Current hand")
+    p_update.add_argument("--owner", default=None, help="Owner override")
+    p_update.add_argument("--rework-delta", type=int, default=0, help="Increment rework counter")
+    p_update.add_argument("--check-index", type=int, default=None, help="1-based checklist item to mark done")
+    p_update.add_argument("--json", action="store_true", help="Output JSON")
+    p_update.set_defaults(func=cmd_update)
+
+    p_list = sub.add_parser("list", help="List tasks")
+    p_list.add_argument("--status", choices=VALID_STATUSES, default=None, help="Filter by status")
+    p_list.add_argument("--risk", choices=VALID_RISKS, default=None, help="Filter by risk")
+    p_list.add_argument("--json", action="store_true", help="Output JSON")
+    p_list.set_defaults(func=cmd_list)
+
+    p_show = sub.add_parser("show", help="Show task detail")
+    p_show.add_argument("--id", required=True, help="Task ID")
+    p_show.add_argument("--json", action="store_true", help="Output JSON")
+    p_show.set_defaults(func=cmd_show)
+
+    p_digest = sub.add_parser("digest", help="Daily summary digest")
+    p_digest.add_argument("--date", default=None, help="Target date YYYY-MM-DD (default today)")
+    p_digest.add_argument("--json", action="store_true", help="Output JSON")
+    p_digest.set_defaults(func=cmd_digest)
+
+    p_delete = sub.add_parser("delete", help="Delete a task by ID")
+    p_delete.add_argument("--id", required=True, help="Task ID to delete")
+    p_delete.set_defaults(func=cmd_delete)
+
+    p_render = sub.add_parser("render", help="Initialize/re-render ledger and board")
+    p_render.set_defaults(func=cmd_render)
+
+    return parser
+
+
+def main() -> int:
+    configure_stdio()
+    parser = build_parser()
+    args = parser.parse_args()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
