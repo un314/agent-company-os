@@ -30,6 +30,7 @@
 - `mcp-builder` — Guide for creating high-quality MCP (Model Context Protocol) servers that enable LLMs to interact with external services through well-designed tools. Use when building MCP servers to integrate external APIs or services, whether in Python (FastMCP) or Node/TypeScript (MCP SDK).
 - `newshub` — >-
 - `nuwa-skill` — |
+- `overnight-watchdog` — Overnight batch-task watchdog and anti-livelock toolkit: Tier-0 progress/loop probe, intervention cap, KILL switch, manifest missing-item audit, and Worker/Watchdog prompt generator.
 - `receiving-code-review` — Use when receiving code review feedback, before implementing suggestions, especially if feedback seems unclear or technically questionable - requires technical rigor and verification, not performative agreement or blind implementation
 - `requesting-code-review` — Use when completing tasks, implementing major features, or before merging to verify work meets requirements
 - `rpa-yinqi-reconciliation` — 在 cloud.acctedu.com 银企对账实操题中自动填写银行存款余额调节表并保存，并完成 UiPath 工程本地发布。当用户要做银企对账实操题、调节表输入框填不进去、或需要完整复刻本次 RPA 作业时使用。不适用于其他课程任务。
