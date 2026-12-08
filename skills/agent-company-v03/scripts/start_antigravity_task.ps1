@@ -16,7 +16,7 @@ $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
-$CompanyRoot = "D:\智能体公司"
+$CompanyRoot = if ($env:AGENT_COMPANY_HOME) { $env:AGENT_COMPANY_HOME } else { (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path }
 $ConfigPath = Join-Path $CompanyRoot "08_机房\配置\company_config.local.json"
 $ToolDir = Join-Path $CompanyRoot "08_机房\工具\v0.3"
 $LedgerScript = Join-Path $ToolDir "task_ledger.py"

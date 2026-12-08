@@ -1,12 +1,12 @@
 # 我的 Trae 技能库
 
-本仓库备份本机 `C:\Users\dizey\.trae-cn\skills\` 下的全部技能，每个技能一个独立文件夹。
+本仓库备份本机 `C:\Users\dizey\.trae-cn\skills` 下的全部技能，每个技能一个独立文件夹。
 
 ## 技能清单
 
 - `acctedu-budget-assistant` — Fill acctedu budget and approval tables through the Smart Cloud Homework Assistant V3 bookmark. Use when the user says 已打开 or 接管, or asks to fill 预算 or 审批 tables. Do not use for unrelated spreadsheets.
 - `agency-agents` — 299 个专业角色代理（工程、设计、营销、财务、产品、研究、安全等 19 个部门）。当用户要求以某个专家身份工作，或需要特定领域专家介入时使用。
-- `agent-company-v03` — Personal agent company v0.4 three-pool toolkit: replaceable brains (auto single/dual_review/council), hand switch, channel switch, task ledger, Feishu cards, launcher, Ollama compressor, GitHub scout, vault codifier, and 9-test self check.
+- `agent-company-v03` — Personal agent company v0.4 three-pool toolkit with portable paths_util resolution, hand/brain/channel switch, task ledger, Feishu cards, Ollama compressor, GitHub scout, vault codifier, folded status boards, and 10-test self check.
 - `agile-pm-workflow` — Guides novice PMs through a 7-step agile workflow: dialogue-based requirement gathering, drafting PRD skeleton, HTML prototype creation (via frontend-design), mermaid flowcharts, and final PRD with iframe slices.
 - `algorithmic-art` — Creating algorithmic art using p5.js with seeded randomness and interactive parameter exploration. Use this when users request creating art using code, generative art, algorithmic art, flow fields, or particle systems. Create original algorithmic art rather than copying existing artists' work to avoid copyright violations.
 - `alipay-aipay` — >-
@@ -51,7 +51,7 @@
 
 ## 恢复方式（换电脑 / 重装）
 
-把需要的技能文件夹整体复制回 `C:\Users\dizey\.trae-cn\skills\` 即可，无需其他配置。
+把需要的技能文件夹整体复制回 `C:\Users\dizey\.trae-cn\skills` 即可，无需其他配置。
 
 ## 同步机制
 

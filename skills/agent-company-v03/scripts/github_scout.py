@@ -3,9 +3,9 @@
 v0.3 GitHub & Local Plugin-Vault Scout (zero external dependencies).
 
 Searches 4 sources before building any new tool or workflow:
-1. D:\\github专用仓库\\plugin-vault\\manifest.json
-2. D:\\github专用仓库\\plugin-vault\\skills\\*\\SKILL.md
-3. D:\\智能体公司\\08_机房\\工具\\v0.3\\*
+1. <plugin-vault>/manifest.json
+2. <plugin-vault>/skills/*/SKILL.md
+3. 08_机房/工具/v0.3/* (resolved dynamically via paths_util)
 4. Live GitHub repositories via `gh search repos` (with 127.0.0.1:7897 proxy fallback)
 """
 
@@ -21,8 +21,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
-DEFAULT_VAULT_ROOT = Path(r"D:\github专用仓库\plugin-vault")
-DEFAULT_V03_DIR = Path(r"D:\智能体公司\08_机房\工具\v0.3")
+import paths_util
+
+DEFAULT_VAULT_ROOT = paths_util.PLUGIN_VAULT_HOME
+DEFAULT_V03_DIR = paths_util.TOOL_DIR
 FETCH_SCRIPT_PATH = DEFAULT_VAULT_ROOT / "scripts" / "fetch-project.ps1"
 PROXY_URL = "http://127.0.0.1:7897"
 

@@ -3,7 +3,7 @@
 v0.3 Skill Codification & Vault Publisher (zero external dependencies).
 
 Packages verified scripts and workflows into:
-  D:\\github专用仓库\\plugin-vault\\skills\\<name>\\
+  <plugin-vault>/skills/<name>/
 with built-in secret guardrails, README regeneration, Antigravity mirror
 installation, and Git commit/push (with proxy + GitHub Git Data API fallback).
 """
@@ -25,9 +25,11 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-DEFAULT_VAULT_ROOT = Path(r"D:\github专用仓库\plugin-vault")
+import paths_util
+
+DEFAULT_VAULT_ROOT = paths_util.PLUGIN_VAULT_HOME
 AGY_MIRROR_DIRS = (
-    Path(r"C:\Users\dizey\.gemini\config\plugins\agent-company-vault\skills"),
+    paths_util.USER_HOME / ".gemini" / "config" / "plugins" / "agent-company-vault" / "skills",
     Path(r"D:\反重力专用文件夹组\agent-company-vault\skills"),
 )
 PROXY_URL = "http://127.0.0.1:7897"
@@ -175,10 +177,11 @@ def extract_skill_description_sync_parity(skill_dir: Path) -> str:
 
 def regenerate_skills_readme(skills_root: Path) -> Path:
     """Regenerate skills/README.md using the exact structure and wording of sync-skills.ps1."""
+    trae_skills_dir = paths_util.USER_HOME / ".trae-cn" / "skills"
     lines: list[str] = [
         "# 我的 Trae 技能库",
         "",
-        "本仓库备份本机 `C:\\Users\\dizey\\.trae-cn\\skills\\` 下的全部技能，每个技能一个独立文件夹。",
+        f"本仓库备份本机 `{trae_skills_dir}` 下的全部技能，每个技能一个独立文件夹。",
         "",
         "## 技能清单",
         "",
@@ -200,7 +203,7 @@ def regenerate_skills_readme(skills_root: Path) -> Path:
             "",
             "## 恢复方式（换电脑 / 重装）",
             "",
-            "把需要的技能文件夹整体复制回 `C:\\Users\\dizey\\.trae-cn\\skills\\` 即可，无需其他配置。",
+            f"把需要的技能文件夹整体复制回 `{trae_skills_dir}` 即可，无需其他配置。",
             "",
             "## 同步机制",
             "",

@@ -21,7 +21,9 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-DEFAULT_CONFIG_PATH = Path(r"D:\智能体公司\08_机房\配置\company_config.local.json")
+import paths_util
+
+DEFAULT_CONFIG_PATH = paths_util.LOCAL_CONFIG_PATH
 
 EVENT_META: dict[str, tuple[str, str]] = {
     "accepted": ("接单回执", "blue"),

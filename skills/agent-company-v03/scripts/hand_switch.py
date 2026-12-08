@@ -24,12 +24,14 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-TOOL_DIR = Path(r"D:\智能体公司\08_机房\工具\v0.3")
-DEFAULT_LOCAL_CONFIG = Path(r"D:\智能体公司\08_机房\配置\company_config.local.json")
-DEFAULT_TEMPLATE_CONFIG = Path(r"D:\智能体公司\08_机房\配置\company_config.template.json")
-DEFAULT_BOARD_PATH = Path(r"D:\智能体公司\03_手\当前手开关状态看板.md")
-DEFAULT_BRAIN_BOARD_PATH = Path(r"D:\智能体公司\02_主脑\当前大脑与渠道状态看板.md")
-DEFAULT_LEDGER_PATH = Path(r"D:\智能体公司\_同步\tasks_v03.json")
+import paths_util
+
+TOOL_DIR = paths_util.TOOL_DIR
+DEFAULT_LOCAL_CONFIG = paths_util.LOCAL_CONFIG_PATH
+DEFAULT_TEMPLATE_CONFIG = paths_util.TEMPLATE_CONFIG_PATH
+DEFAULT_BOARD_PATH = paths_util.HAND_BOARD_PATH
+DEFAULT_BRAIN_BOARD_PATH = paths_util.BRAIN_BOARD_PATH
+DEFAULT_LEDGER_PATH = paths_util.LEDGER_PATH
 TASK_LEDGER_SCRIPT = TOOL_DIR / "task_ledger.py"
 
 POOLS = ("brains", "hands", "channels")
@@ -179,12 +181,38 @@ def hand_location_text(meta: dict[str, Any]) -> str:
     return " / ".join(parts) if parts else "-"
 
 
+HAND_TABLE_HEADER = (
+    "| Hand ID | 状态 | 名称 | 生态定位 | 职责摘要 | 路径 / 交换区 |",
+    "|---|---|---|---|---|---|",
+)
+
+
+def _hand_state_text(meta: dict[str, Any]) -> str:
+    state = "✅ 开启" if meta.get("enabled") else "⏸️ 关闭"
+    if meta.get("locked"):
+        state += " (🔒锁定)"
+    return state
+
+
+def _hand_table_row(hid: str, meta: dict[str, Any]) -> str:
+    return "| `{hid}` | {state} | {label} | {eco} | {role} | {loc} |".format(
+        hid=escape_md(hid),
+        state=escape_md(_hand_state_text(meta)),
+        label=escape_md(meta.get("label", hid)),
+        eco=escape_md(meta.get("ecosystem", "-")),
+        role=escape_md(meta.get("role", "-")),
+        loc=hand_location_text(meta),
+    )
+
+
 def render_board(config: dict[str, Any], config_path: Path, board_path: Path) -> None:
     hands: dict[str, dict[str, Any]] = config.get("hands", {})
     total = len(hands)
     enabled_ids = [hid for hid, m in hands.items() if m.get("enabled")]
     disabled_ids = [hid for hid, m in hands.items() if not m.get("enabled")]
     ts = now_iso()
+    hand_script = TOOL_DIR / "hand_switch.py"
+    wrapper_script = TOOL_DIR / "切换手开关.ps1"
 
     lines: list[str] = [
         "# v0.4 当前手开关状态看板（自动渲染，请勿手工修改）",
@@ -192,65 +220,102 @@ def render_board(config: dict[str, Any], config_path: Path, board_path: Path) ->
         f"> 配置文件：`{config_path}`  ",
         f"> 最近渲染：`{ts}`  ",
         f"> 总计：`{total}` ｜ ✅ 已开启：`{len(enabled_ids)}` ｜ ⏸️ 已关闭：`{len(disabled_ids)}` ｜ `claude_auto_enabled`: `{str(bool(config.get('claude_auto_enabled', False))).lower()}`",
-        f"> 主脑已统一由 `brains` 池管理，见 `02_主脑\\当前大脑与渠道状态看板.md`；`antigravity_brain` 仅为向后兼容镜像。",
+        "> 主脑已统一由 `brains` 池管理，见 `02_主脑\\当前大脑与渠道状态看板.md`；`antigravity_brain` 仅为向后兼容镜像。",
         "",
         "---",
         "",
-        "## 一、全部执行手开关状态",
+        "## 一、当前在岗执行手（已开启）",
         "",
-        "| Hand ID | 状态 | 名称 | 生态定位 | 职责摘要 | 路径 / 交换区 |",
-        "|---|---|---|---|---|---|",
     ]
 
-    for hid, meta in hands.items():
-        state_str = "✅ 开启" if meta.get("enabled") else "⏸️ 关闭"
-        if meta.get("locked"):
-            state_str += " (🔒锁定)"
-        lines.append(
-            "| `{hid}` | {state} | {label} | {eco} | {role} | {loc} |".format(
-                hid=escape_md(hid),
-                state=escape_md(state_str),
-                label=escape_md(meta.get("label", hid)),
-                eco=escape_md(meta.get("ecosystem", "-")),
-                role=escape_md(meta.get("role", "-")),
-                loc=hand_location_text(meta),
-            )
-        )
+    if enabled_ids:
+        lines.extend(HAND_TABLE_HEADER)
+        for hid in enabled_ids:
+            lines.append(_hand_table_row(hid, hands[hid]))
+    else:
+        lines.append("_当前没有已开启的执行手。_")
+    lines.append("")
 
     lines.extend(
         [
+            "## 二、备选与已关闭插槽（折叠）",
             "",
-            "---",
+            f"<details><summary>展开查看未启用槽位（{len(disabled_ids)} 个）</summary>",
             "",
-            "## 二、一键切换命令（复制即用）",
+        ]
+    )
+    if disabled_ids:
+        lines.extend(HAND_TABLE_HEADER)
+        for hid in disabled_ids:
+            lines.append(_hand_table_row(hid, hands[hid]))
+    else:
+        lines.append("_没有已关闭的槽位。_")
+    lines.extend(["", "</details>", ""])
+
+    lines.extend(
+        [
+            "## 三、一键切换命令（复制即用）",
             "",
             "```powershell",
             "# 查看当前全部手状态",
-            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py status",
-            r"powershell -ExecutionPolicy Bypass -File D:\智能体公司\08_机房\工具\v0.3\切换手开关.ps1",
+            f"py {hand_script} status",
+            f"powershell -ExecutionPolicy Bypass -File {wrapper_script}",
             "",
         ]
     )
 
     for hid, meta in hands.items():
         if meta.get("enabled"):
-            lines.append(
-                rf"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py disable {hid}   # 关闭 {meta.get('label', hid)}"
-            )
-            lines.append(
-                rf"powershell -ExecutionPolicy Bypass -File D:\智能体公司\08_机房\工具\v0.3\切换手开关.ps1 -Off {hid}"
-            )
+            lines.append(f"py {hand_script} disable {hid}   # 关闭 {meta.get('label', hid)}")
+            lines.append(f"powershell -ExecutionPolicy Bypass -File {wrapper_script} -Off {hid}")
         else:
-            lines.append(
-                rf"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py enable {hid}    # 开启 {meta.get('label', hid)}"
-            )
-            lines.append(
-                rf"powershell -ExecutionPolicy Bypass -File D:\智能体公司\08_机房\工具\v0.3\切换手开关.ps1 -On {hid}"
-            )
+            lines.append(f"py {hand_script} enable {hid}    # 开启 {meta.get('label', hid)}")
+            lines.append(f"powershell -ExecutionPolicy Bypass -File {wrapper_script} -On {hid}")
 
     lines.append("```")
     lines.append("")
     atomic_write_text(board_path, "\n".join(lines))
+
+
+BRAIN_TABLE_HEADER = (
+    "| Brain ID | 席位 | 状态 | 主脑 | 名称 | 提供方 / 模型 | 职责 |",
+    "|---|---|---|---|---|---|---|",
+)
+CHANNEL_TABLE_HEADER = (
+    "| Channel ID | 状态 | 名称 | 方向 | 职责 / 说明 |",
+    "|---|---|---|---|---|",
+)
+
+
+def _brain_table_row(bid: str, meta: dict[str, Any], seat: str) -> str:
+    enabled = bool(meta.get("enabled"))
+    state_str = "✅ 开启" if enabled else "⏸️ 关闭"
+    primary_str = "⭐ 是" if (enabled and meta.get("primary")) else "-"
+    provider_model = f"{meta.get('provider', '-')} / {meta.get('model', '-')}"
+    return "| `{bid}` | {seat} | {state} | {primary} | {label} | {pm} | {role} |".format(
+        bid=escape_md(bid),
+        seat=escape_md(seat),
+        state=escape_md(state_str),
+        primary=escape_md(primary_str),
+        label=escape_md(meta.get("label", bid)),
+        pm=escape_md(provider_model),
+        role=escape_md(meta.get("role", "-")),
+    )
+
+
+def _channel_table_row(cid: str, meta: dict[str, Any]) -> str:
+    state_str = "✅ 开启" if meta.get("enabled") else "⏸️ 关闭"
+    direction = meta.get("direction", "-")
+    extra = meta.get("path") or meta.get("repo") or ""
+    role = meta.get("role", "-")
+    role_text = f"{role}（`{extra}`）" if extra else role
+    return "| `{cid}` | {state} | {label} | {direction} | {role} |".format(
+        cid=escape_md(cid),
+        state=escape_md(state_str),
+        label=escape_md(meta.get("label", cid)),
+        direction=escape_md(direction),
+        role=escape_md(role_text),
+    )
 
 
 def render_brain_board(config: dict[str, Any], config_path: Path, board_path: Path) -> None:
@@ -263,6 +328,9 @@ def render_brain_board(config: dict[str, Any], config_path: Path, board_path: Pa
     ts = now_iso()
     active_brains = active_brain_ids(config)
     active_channels = active_channel_ids(config)
+    disabled_brains = [bid for bid, m in brains.items() if not m.get("enabled")]
+    disabled_channels = [cid for cid, m in channels.items() if not m.get("enabled")]
+    hand_script = TOOL_DIR / "hand_switch.py"
 
     mode_notes = {
         "single": "单脑模式：唯一开启大脑全权拆解/调度/自检（省成本默认）",
@@ -281,77 +349,84 @@ def render_brain_board(config: dict[str, Any], config_path: Path, board_path: Pa
         "",
         "---",
         "",
-        "## 一、主大脑池（可替换 / 可增减，至少保留 1 个开启）",
+        "## 一、主大脑池 — 当前在岗（已开启）",
         "",
-        "| Brain ID | 席位 | 状态 | 主脑 | 名称 | 提供方 / 模型 | 职责 |",
-        "|---|---|---|---|---|---|---|",
     ]
+
     seat_of = {bid: seat for seat, bid in seats}
-    for bid, meta in brains.items():
-        enabled = bool(meta.get("enabled"))
-        seat = seat_of.get(bid, "-") if enabled else "-"
-        state_str = "✅ 开启" if enabled else "⏸️ 关闭"
-        primary_str = "⭐ 是" if (enabled and meta.get("primary")) else "-"
-        provider_model = f"{meta.get('provider', '-')} / {meta.get('model', '-')}"
-        lines.append(
-            "| `{bid}` | {seat} | {state} | {primary} | {label} | {pm} | {role} |".format(
-                bid=escape_md(bid),
-                seat=escape_md(seat),
-                state=escape_md(state_str),
-                primary=escape_md(primary_str),
-                label=escape_md(meta.get("label", bid)),
-                pm=escape_md(provider_model),
-                role=escape_md(meta.get("role", "-")),
-            )
-        )
+    if active_brains:
+        lines.extend(BRAIN_TABLE_HEADER)
+        for bid in active_brains:
+            lines.append(_brain_table_row(bid, brains[bid], seat_of.get(bid, "-")))
+    else:
+        lines.append("_当前没有已开启的主大脑（需至少保留 1 个）。_")
+    lines.append("")
 
     lines.extend(
         [
+            "### 备选与已关闭大脑（折叠）",
             "",
-            "## 二、渠道开关池（飞书先行，多渠道可插拔）",
+            f"<details><summary>展开查看未启用备选大脑（{len(disabled_brains)} 个）</summary>",
             "",
-            "| Channel ID | 状态 | 名称 | 方向 | 职责 / 说明 |",
-            "|---|---|---|---|---|",
         ]
     )
-    for cid, meta in channels.items():
-        state_str = "✅ 开启" if meta.get("enabled") else "⏸️ 关闭"
-        direction = meta.get("direction", "-")
-        extra = meta.get("path") or meta.get("repo") or ""
-        role = meta.get("role", "-")
-        role_text = f"{role}（`{extra}`）" if extra else role
-        lines.append(
-            "| `{cid}` | {state} | {label} | {direction} | {role} |".format(
-                cid=escape_md(cid),
-                state=escape_md(state_str),
-                label=escape_md(meta.get("label", cid)),
-                direction=escape_md(direction),
-                role=escape_md(role_text),
-            )
-        )
+    if disabled_brains:
+        lines.extend(BRAIN_TABLE_HEADER)
+        for bid in disabled_brains:
+            lines.append(_brain_table_row(bid, brains[bid], "-"))
+    else:
+        lines.append("_没有已关闭的备选大脑。_")
+    lines.extend(["", "</details>", ""])
 
     lines.extend(
         [
+            "## 二、渠道开关池 — 当前在岗（已开启）",
             "",
-            "---",
+        ]
+    )
+    if active_channels:
+        lines.extend(CHANNEL_TABLE_HEADER)
+        for cid in active_channels:
+            lines.append(_channel_table_row(cid, channels[cid]))
+    else:
+        lines.append("_当前没有已开启的渠道。_")
+    lines.append("")
+
+    lines.extend(
+        [
+            "### 预留 / 已关闭渠道（折叠）",
             "",
+            f"<details><summary>展开查看预留 / 已关闭渠道（{len(disabled_channels)} 个）</summary>",
+            "",
+        ]
+    )
+    if disabled_channels:
+        lines.extend(CHANNEL_TABLE_HEADER)
+        for cid in disabled_channels:
+            lines.append(_channel_table_row(cid, channels[cid]))
+    else:
+        lines.append("_没有已关闭的渠道。_")
+    lines.extend(["", "</details>", ""])
+
+    lines.extend(
+        [
             "## 三、一键命令（复制即用）",
             "",
             "```powershell",
             "# 查看三池状态（只手 + 大脑 + 渠道）",
-            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py status",
+            f"py {hand_script} status",
             "",
             "# 换脑 / 增减脑",
-            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py enable claude_brain",
-            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py set-primary claude_brain",
-            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py disable google_gemini",
-            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py set-mode auto",
-            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py add --pool brains --id qwen_max --label \"Qwen 本地主脑\" --enabled",
-            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py remove --pool brains --id qwen_max",
+            f"py {hand_script} enable claude_brain",
+            f"py {hand_script} set-primary claude_brain",
+            f"py {hand_script} disable google_gemini",
+            f"py {hand_script} set-mode auto",
+            f'py {hand_script} add --pool brains --id qwen_max --label "Qwen 本地主脑" --enabled',
+            f"py {hand_script} remove --pool brains --id qwen_max",
             "",
             "# 渠道开关",
-            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py disable feishu --pool channels",
-            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py add --pool channels --id wechat_work --label \"企业微信\" --enabled",
+            f"py {hand_script} disable feishu --pool channels",
+            f'py {hand_script} add --pool channels --id wechat_work --label "企业微信" --enabled',
             "```",
             "",
         ]

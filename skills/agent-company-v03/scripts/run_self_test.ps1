@@ -2,7 +2,7 @@
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
-$CompanyRoot = "D:\智能体公司"
+$CompanyRoot = if ($env:AGENT_COMPANY_HOME) { $env:AGENT_COMPANY_HOME } else { (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path }
 $ConfigDir = Join-Path $CompanyRoot "08_机房\配置"
 $LocalConfigPath = Join-Path $ConfigDir "company_config.local.json"
 $TemplateConfigPath = Join-Path $ConfigDir "company_config.template.json"
@@ -326,6 +326,35 @@ try {
     foreach ($p in @($tmpCfg9, $tmpHandBoard9, $tmpBrainBoard9)) {
         if ($p -and (Test-Path $p)) { Remove-Item -Path $p -Force -ErrorAction SilentlyContinue }
     }
+}
+
+# Test 10: paths_util.py dynamic resolution & no hardcoded user path in *.py
+try {
+    $pathsUtil = Join-Path $ToolDir "paths_util.py"
+    $hasPathsUtil = Test-Path $pathsUtil
+    $pathsOut = @()
+    $pathsExit = 1
+    Push-Location $ToolDir
+    try {
+        $pathsOut = & py -c "import paths_util as p; print(p.COMPANY_HOME); print(p.TOOL_DIR); print(p.PLUGIN_VAULT_HOME)" 2>&1
+        $pathsExit = $LASTEXITCODE
+    } finally {
+        Pop-Location
+    }
+
+    $pyFiles = @(Get-ChildItem -Path $ToolDir -Filter "*.py" -File)
+    $hardcoded = @()
+    foreach ($f in $pyFiles) {
+        $content = [System.IO.File]::ReadAllText($f.FullName, [System.Text.Encoding]::UTF8)
+        if ($content.Contains("C:\Users\dizey")) { $hardcoded += $f.Name }
+    }
+
+    $companyHomeOut = if ($pathsOut.Count -ge 1) { [string]$pathsOut[0] } else { "" }
+    $vaultOut = if ($pathsOut.Count -ge 3) { [string]$pathsOut[2] } else { "" }
+    $pathsOk = $hasPathsUtil -and ($pathsExit -eq 0) -and ($companyHomeOut -eq $CompanyRoot) -and ($vaultOut -eq "D:\github专用仓库\plugin-vault") -and ($hardcoded.Count -eq 0) -and ($pyFiles.Count -ge 7)
+    Add-TestResult -Name "10. paths_util.py Portable Paths & No Hardcoded User" -Passed $pathsOk -Detail "paths_util=$hasPathsUtil, company_home=$companyHomeOut, vault=$vaultOut, py_files=$($pyFiles.Count), hardcoded_user=$($hardcoded.Count)"
+} catch {
+    Add-TestResult -Name "10. paths_util.py Portable Paths & No Hardcoded User" -Passed $false -Detail $_.Exception.Message
 }
 
 Write-Output ""

@@ -13,7 +13,7 @@ $ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
-$HandSwitchScript = "D:\智能体公司\08_机房\工具\v0.3\hand_switch.py"
+$HandSwitchScript = Join-Path $PSScriptRoot "hand_switch.py"
 
 $cliArgs = @($HandSwitchScript)
 $selected = @($On, $Off, $Toggle, $Check) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }

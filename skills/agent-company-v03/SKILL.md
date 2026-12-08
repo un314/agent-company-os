@@ -1,25 +1,28 @@
 ---
 name: agent-company-v03
-description: "Personal agent company v0.4 three-pool toolkit: replaceable brains (auto single/dual_review/council), hand switch, channel switch, task ledger, Feishu cards, launcher, Ollama compressor, GitHub scout, vault codifier, and 9-test self check."
+description: "Personal agent company v0.4 three-pool toolkit with portable paths_util resolution, hand/brain/channel switch, task ledger, Feishu cards, Ollama compressor, GitHub scout, vault codifier, folded status boards, and 10-test self check."
 ---
 
 # 智能体公司 v0.4 个人主力生产工具集 (`agent-company-v03`)
 
 本技能封装了「个人智能体公司 v0.4」的 **Tier 0 确定性脚本底座**：在 v0.3 的 `hands` 单池基础上，升级为 **`brains` × `hands` × `channels` 三池可插拔架构**，同时 100% 向后兼容全部 v0.3 命令。所有状态流转、主脑替换、渠道开关、看板渲染、飞书推卡、本地预压缩与知识沉淀，均以 Python (`py`) / PowerShell 5.1 零边际成本执行，并保持 `claude_auto_enabled: false`。
 
+自本版起，全部脚本通过 `paths_util.py` 动态解析路径，**可在任意目录移植运行**，无需修改源码。
+
 ## 一、脚本与配置清单（`scripts/`）
 
 | 文件 | 用途 |
 |---|---|
-| `task_ledger.py` | 读写唯一真相账本 `D:\智能体公司\_同步\tasks_v03.json`，强制校验 `hands` 开关（禁用手拒绝记账并返回 exit `3`），看板头部显示当前主脑模式/主脑/启用大脑/渠道，自动渲染 `D:\智能体公司\04_工作面\v0.3_任务总看板.md` |
-| `hand_switch.py` | 三池统一开关与派单入口：`status` / `enable` / `disable` / `toggle` / `check` / `dispatch` / `set-primary` / `set-mode` / `add` / `remove`，支持 `--pool auto|brains|hands|channels`；`antigravity_brain` 自动映射到 `brains.google_gemini`；对 `brains` 池执行关闭/删除时强制 `min_active_brains >= 1`（exit `2`），关闭 `primary` 后自动在剩余开启大脑中提升新主脑；同步渲染手看板与 `02_主脑\当前大脑与渠道状态看板.md` |
-| `切换手开关.ps1` | PowerShell 5.1 一键开关包装脚本（`-On` / `-Off` / `-Toggle` / `-Check` / `-Json` / `-Pool` / `-SetPrimary` / `-SetMode`） |
+| `paths_util.py` | 公共路径解析模块（纯标准库，UTF-8 无 BOM）：公司根目录优先 `AGENT_COMPANY_HOME`，否则按脚本位置上推三级；用户目录统一 `Path.home()`；`plugin-vault` 依次读取 `PLUGIN_VAULT_HOME`、配置项 `plugin_vault_dir`、默认常量 |
+| `task_ledger.py` | 读写唯一真相账本 `<公司根>\_同步\tasks_v03.json`，强制校验 `hands` 开关（禁用手拒绝记账并返回 exit `3`），看板头部显示当前主脑模式/主脑/启用大脑/渠道，自动渲染 `<公司根>\04_工作面\v0.3_任务总看板.md` |
+| `hand_switch.py` | 三池统一开关与派单入口：`status` / `enable` / `disable` / `toggle` / `check` / `dispatch` / `set-primary` / `set-mode` / `add` / `remove`，支持 `--pool auto\|brains\|hands\|channels`；`antigravity_brain` 自动映射到 `brains.google_gemini`；对 `brains` 池执行关闭/删除时强制 `min_active_brains >= 1`（exit `2`），关闭 `primary` 后自动在剩余开启大脑中提升新主脑；看板采用「在岗精简表 + 折叠备选区」两段式渲染 |
+| `切换手开关.ps1` | PowerShell 5.1 一键开关包装脚本（`-On` / `-Off` / `-Toggle` / `-Check` / `-Json` / `-Pool` / `-SetPrimary` / `-SetMode`），通过 `$PSScriptRoot` 自动定位同目录脚本 |
 | `feishu_notify.py` | 零依赖发送飞书交互卡片（支持 `accepted` / `approval` / `delivered` / `digest`、HMAC-SHA256 加签与 `--dry-run`） |
-| `start_antigravity_task.ps1` | 上行接单脚本：校验发件人白名单、检查/拉起 Clash Verge 与 Antigravity、登记账本、直连或落盘兜底队列并回执飞书 |
+| `start_antigravity_task.ps1` | 上行接单脚本：通过 `$PSScriptRoot` 推算公司根目录，校验发件人白名单、检查/拉起 Clash Verge 与 Antigravity、登记账本、直连或落盘兜底队列并回执飞书 |
 | `ollama_compress.py` | 调用本地 Ollama（默认 `qwen2.5:3b`）预压缩长日志/长文档，支持 `--check` 健康检查 |
 | `github_scout.py` | 开工前四源检索（`plugin-vault/manifest.json`、`plugin-vault/skills/*/SKILL.md`、`08_机房/工具/v0.3/`、实时 `gh search repos`） |
-| `codify_to_vault.py` | 完工后技能沉淀：安全扫描拦截敏感信息 -> 生成 `SKILL.md` 与 `scripts/` -> 重建 `skills/README.md` -> 提交并推送 `un314/plugin-vault` |
-| `run_self_test.ps1` | 9 项端到端自检（含 v0.4 三池、换脑、min_active_brains、渠道开关与生产密钥完整性） |
+| `codify_to_vault.py` | 完工后技能沉淀：安全扫描拦截敏感信息 -> 生成 `SKILL.md` 与 `scripts/` -> 重建 `skills/README.md` -> 提交并推送 `un314/plugin-vault`；镜像目录使用 `Path.home()` 动态拼接 |
+| `run_self_test.ps1` | 10 项端到端自检（含 v0.4 三池、换脑、`min_active_brains`、渠道开关、生产密钥完整性，以及 `paths_util.py` 动态解析与 `.py` 硬编码用户路径扫描） |
 | `company_config.template.json` | 无敏感信息配置模板（含 `brain_mode`、5 个 `brains`、6 个 `channels`、10 项 `hands`；实际部署需复制为 `company_config.local.json` 留存本机，严禁入库） |
 
 ## 二、三池架构与自动协作模式
@@ -35,42 +38,45 @@ description: "Personal agent company v0.4 three-pool toolkit: replaceable brains
 ## 三、常用命令（Windows PowerShell 5.1 + `py`）
 
 ```powershell
+# 0. 设定工具目录（默认可直接使用环境变量；未设置时按实际部署路径替换）
+$V03 = if ($env:AGENT_COMPANY_HOME) { Join-Path $env:AGENT_COMPANY_HOME '08_机房\工具\v0.3' } else { Join-Path (Get-Location) '08_机房\工具\v0.3' }
+
 # 1. 三池状态与看板刷新
-py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py status
-py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py status --json
+py "$V03\hand_switch.py" status
+py "$V03\hand_switch.py" status --json
 
 # 2. 手 / 渠道开关（自动定位池，兼容旧命令）
-py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py disable workbuddy
-py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py enable grok_free
-py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py disable feishu --pool channels
-powershell -ExecutionPolicy Bypass -File D:\智能体公司\08_机房\工具\v0.3\切换手开关.ps1 -Off workbuddy
-powershell -ExecutionPolicy Bypass -File D:\智能体公司\08_机房\工具\v0.3\切换手开关.ps1 -Check workbuddy
-powershell -ExecutionPolicy Bypass -File D:\智能体公司\08_机房\工具\v0.3\切换手开关.ps1 -SetPrimary claude_brain
-powershell -ExecutionPolicy Bypass -File D:\智能体公司\08_机房\工具\v0.3\切换手开关.ps1 -SetMode auto
+py "$V03\hand_switch.py" disable workbuddy
+py "$V03\hand_switch.py" enable grok_free
+py "$V03\hand_switch.py" disable feishu --pool channels
+powershell -ExecutionPolicy Bypass -File "$V03\切换手开关.ps1" -Off workbuddy
+powershell -ExecutionPolicy Bypass -File "$V03\切换手开关.ps1" -Check workbuddy
+powershell -ExecutionPolicy Bypass -File "$V03\切换手开关.ps1" -SetPrimary claude_brain
+powershell -ExecutionPolicy Bypass -File "$V03\切换手开关.ps1" -SetMode auto
 
 # 3. 换脑 / 多脑协同
-py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py enable claude_brain
-py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py set-primary claude_brain
-py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py disable google_gemini
-py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py set-mode council
+py "$V03\hand_switch.py" enable claude_brain
+py "$V03\hand_switch.py" set-primary claude_brain
+py "$V03\hand_switch.py" disable google_gemini
+py "$V03\hand_switch.py" set-mode council
 
 # 4. 动态增删成员
-py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py add --pool brains --id qwen_max --label "Qwen 本地主脑" --enabled
-py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py add --pool hands --id jianying --label "剪映手" --enabled
-py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py add --pool channels --id wechat_work --label "企业微信" --enabled
-py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py remove --pool hands --id jianying
+py "$V03\hand_switch.py" add --pool brains --id qwen_max --label "Qwen 本地主脑" --enabled
+py "$V03\hand_switch.py" add --pool hands --id jianying --label "剪映手" --enabled
+py "$V03\hand_switch.py" add --pool channels --id wechat_work --label "企业微信" --enabled
+py "$V03\hand_switch.py" remove --pool hands --id jianying
 
 # 5. 任务账本
-py D:\智能体公司\08_机房\工具\v0.3\task_ledger.py create --title "任务标题" --risk L1 --checklist "步骤一;步骤二" --json
-py D:\智能体公司\08_机房\工具\v0.3\task_ledger.py update --id TASK-20261208-01 --status in_progress --check-index 1 --note "开始执行"
-py D:\智能体公司\08_机房\工具\v0.3\task_ledger.py digest --json
+py "$V03\task_ledger.py" create --title "任务标题" --risk L1 --checklist "步骤一;步骤二" --json
+py "$V03\task_ledger.py" update --id TASK-20261208-01 --status in_progress --check-index 1 --note "开始执行"
+py "$V03\task_ledger.py" digest --json
 
 # 6. 派单与飞书推卡
-py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py dispatch --hand workbuddy --task-id TASK-20261208-01 --title "示例" --instructions "执行步骤" --dry-run
-py D:\智能体公司\08_机房\工具\v0.3\feishu_notify.py --event accepted --task-id TASK-20261208-01 --title "示例" --risk L1 --status queued --dry-run
+py "$V03\hand_switch.py" dispatch --hand workbuddy --task-id TASK-20261208-01 --title "示例" --instructions "执行步骤" --dry-run
+py "$V03\feishu_notify.py" --event accepted --task-id TASK-20261208-01 --title "示例" --risk L1 --status queued --dry-run
 
-# 7. 端到端自检（9 项）
-powershell -NoProfile -ExecutionPolicy Bypass -File D:\智能体公司\08_机房\工具\v0.3\run_self_test.ps1
+# 7. 端到端自检（10 项）
+powershell -NoProfile -ExecutionPolicy Bypass -File "$V03\run_self_test.ps1"
 ```
 
 ## 四、兼容性约定（v0.3 -> v0.4）
@@ -78,6 +84,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\智能体公司\08_机房
 - 旧命令 `hand_switch.py disable workbuddy` / `status` / `check` / `dispatch ...` 与 `切换手开关.ps1 -On/-Off/-Toggle/-Check/-Json` 参数、退出码约定完全不变。
 - 旧 ID `antigravity_brain` 自动映射为 `brains.google_gemini`；原「谷歌锁定」改为「任意时刻至少保留 1 个开启大脑」，`google_gemini` 可被替换。
 - `company_config.local.json` 中的 `feishu_webhook_url`、`feishu_secret`、`allowed_feishu_open_ids` 永不进入本技能包。
+- 路径解析：`AGENT_COMPANY_HOME` / `PLUGIN_VAULT_HOME` 可覆盖默认位置；未设置时按脚本自身位置与 `Path.home()` 自动推算，无硬编码用户名。
 
 ## 五、安全红线
 

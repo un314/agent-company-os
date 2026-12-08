@@ -15,10 +15,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
-DEFAULT_LEDGER_PATH = Path(r"D:\智能体公司\_同步\tasks_v03.json")
-DEFAULT_BOARD_PATH = Path(r"D:\智能体公司\04_工作面\v0.3_任务总看板.md")
-DEFAULT_LOCAL_CONFIG = Path(r"D:\智能体公司\08_机房\配置\company_config.local.json")
-DEFAULT_TEMPLATE_CONFIG = Path(r"D:\智能体公司\08_机房\配置\company_config.template.json")
+import paths_util
+
+DEFAULT_LEDGER_PATH = paths_util.LEDGER_PATH
+DEFAULT_BOARD_PATH = paths_util.TASK_BOARD_PATH
+DEFAULT_LOCAL_CONFIG = paths_util.LOCAL_CONFIG_PATH
+DEFAULT_TEMPLATE_CONFIG = paths_util.TEMPLATE_CONFIG_PATH
 
 VALID_RISKS = ("L1", "L2", "L3")
 VALID_STATUSES = (
@@ -181,7 +183,7 @@ def save_ledger(
         json.dumps(data, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-    render_board(data, board_path, config_path=config_path)
+    render_board(data, board_path, config_path=config_path, ledger_path=ledger_path)
 
 
 def next_task_id(tasks: list[dict[str, Any]], date_str: str | None = None) -> str:
@@ -208,9 +210,15 @@ def format_checklist_progress(checklist: list[dict[str, Any]]) -> str:
     return f"{done}/{len(checklist)}"
 
 
-def render_board(data: dict[str, Any], board_path: Path, config_path: Path | None = None) -> None:
+def render_board(
+    data: dict[str, Any],
+    board_path: Path,
+    config_path: Path | None = None,
+    ledger_path: Path | None = None,
+) -> None:
     tasks: list[dict[str, Any]] = data.get("tasks", [])
     updated_at = data.get("updated_at", now_iso())
+    ledger_display = ledger_path or DEFAULT_LEDGER_PATH
     company_config = load_company_config(config_path)
     hands_line = format_hands_summary_line(company_config.get("hands") or {})
     brain_line = format_brain_summary_line(company_config)
@@ -227,7 +235,7 @@ def render_board(data: dict[str, Any], board_path: Path, config_path: Path | Non
     lines: list[str] = [
         "# v0.3 任务总看板（自动渲染，请勿手工修改）",
         "",
-        f"> 数据源：`D:\\智能体公司\\_同步\\tasks_v03.json`  ",
+        f"> 数据源：`{ledger_display}`  ",
         f"> 最近更新：`{updated_at}`  ",
         f"> 总计：`{len(tasks)}` ｜ 执行中：`{counts['in_progress']}` ｜ 待审批：`{counts['pending_approval']}` ｜ 待执行：`{counts['queued']}` ｜ 阻塞：`{counts['blocked']}` ｜ 已交付：`{counts['delivered']}`  ",
         hands_line,

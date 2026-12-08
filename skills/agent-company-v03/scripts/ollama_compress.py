@@ -17,7 +17,9 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-DEFAULT_CONFIG_PATH = Path(r"D:\智能体公司\08_机房\配置\company_config.local.json")
+import paths_util
+
+DEFAULT_CONFIG_PATH = paths_util.LOCAL_CONFIG_PATH
 DEFAULT_ENDPOINT = "http://127.0.0.1:11434"
 DEFAULT_MODEL = "qwen2.5:3b"
 
