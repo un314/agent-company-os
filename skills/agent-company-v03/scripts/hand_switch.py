@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """
-v0.3 Personal Agent Company Hand Feature-Flag Switch & Dispatcher (zero external dependencies).
+v0.4 Personal Agent Company Pool Switch & Dispatcher (zero external dependencies).
 
-Manages the "hands" registry in company_config.local.json (or template),
-renders D:\\智能体公司\\03_手\\当前手开关状态看板.md, gates dispatch, and
-optionally writes exchange-zone task packages and updates task_ledger.py.
+Manages three pluggable pools in company_config.local.json (or template):
+  - brains   : replaceable main brains (>=1 must stay enabled; auto single/dual_review/council)
+  - hands    : execution hands (dispatch hard gate on disabled hands)
+  - channels : command/notification channels (feishu first, multi-channel ready)
+
+100% backwards compatible with v0.3 commands:
+  hand_switch.py disable workbuddy / status / dispatch ... / check ...
+Legacy id 'antigravity_brain' is auto-mapped to brains.google_gemini.
 """
 
 from __future__ import annotations
@@ -23,8 +28,14 @@ TOOL_DIR = Path(r"D:\智能体公司\08_机房\工具\v0.3")
 DEFAULT_LOCAL_CONFIG = Path(r"D:\智能体公司\08_机房\配置\company_config.local.json")
 DEFAULT_TEMPLATE_CONFIG = Path(r"D:\智能体公司\08_机房\配置\company_config.template.json")
 DEFAULT_BOARD_PATH = Path(r"D:\智能体公司\03_手\当前手开关状态看板.md")
+DEFAULT_BRAIN_BOARD_PATH = Path(r"D:\智能体公司\02_主脑\当前大脑与渠道状态看板.md")
 DEFAULT_LEDGER_PATH = Path(r"D:\智能体公司\_同步\tasks_v03.json")
 TASK_LEDGER_SCRIPT = TOOL_DIR / "task_ledger.py"
+
+POOLS = ("brains", "hands", "channels")
+BRAIN_MODES = ("auto", "single", "dual_review", "council")
+LEGACY_ALIASES = {"antigravity_brain": ("brains", "google_gemini")}
+SEAT_NAMES = ("B1", "B2", "B3", "B4", "B5", "B6")
 
 
 def configure_stdio() -> None:
@@ -54,9 +65,8 @@ def load_config(path: Path) -> dict[str, Any]:
     data = json.loads(raw)
     if not isinstance(data, dict):
         raise ValueError(f"Invalid config JSON object in {path}")
-    hands = data.get("hands")
-    if not isinstance(hands, dict):
-        raise ValueError(f"Missing 'hands' registry in {path}")
+    if not any(isinstance(data.get(pool), dict) for pool in POOLS):
+        raise ValueError(f"Missing 'brains' / 'hands' / 'channels' pools in {path}")
     return data
 
 
@@ -88,6 +98,78 @@ def escape_md(value: Any) -> str:
     return text.replace("|", "\\|").replace("\r", " ").replace("\n", " ").strip()
 
 
+# ---------------------------------------------------------------------------
+# Brain/channel helpers
+# ---------------------------------------------------------------------------
+def active_brain_ids(config: dict[str, Any]) -> list[str]:
+    brains = config.get("brains", {})
+    return [bid for bid, meta in brains.items() if isinstance(meta, dict) and meta.get("enabled")]
+
+
+def primary_brain_id(config: dict[str, Any]) -> str | None:
+    brains = config.get("brains", {})
+    for bid, meta in brains.items():
+        if isinstance(meta, dict) and meta.get("enabled") and meta.get("primary"):
+            return bid
+    enabled = active_brain_ids(config)
+    return enabled[0] if enabled else None
+
+
+def compute_effective_brain_mode(config: dict[str, Any]) -> str:
+    """Resolve the effective collaboration mode from enabled brain count."""
+    configured = str(config.get("brain_mode", "auto") or "auto")
+    if configured in ("single", "dual_review", "council"):
+        return configured
+    count = len(active_brain_ids(config))
+    if count <= 1:
+        return "single"
+    if count == 2:
+        return "dual_review"
+    return "council"
+
+
+def seat_mapping(config: dict[str, Any]) -> list[tuple[str, str]]:
+    """Return [(seat, brain_id)] with primary first, then remaining enabled brains."""
+    enabled = active_brain_ids(config)
+    primary = primary_brain_id(config)
+    ordered: list[str] = []
+    if primary and primary in enabled:
+        ordered.append(primary)
+    ordered.extend(bid for bid in enabled if bid != primary)
+    return [(SEAT_NAMES[i] if i < len(SEAT_NAMES) else f"B{i + 1}", bid) for i, bid in enumerate(ordered)]
+
+
+def active_channel_ids(config: dict[str, Any]) -> list[str]:
+    channels = config.get("channels", {})
+    return [cid for cid, meta in channels.items() if isinstance(meta, dict) and meta.get("enabled")]
+
+
+# ---------------------------------------------------------------------------
+# Pool resolution (auto / explicit + legacy alias)
+# ---------------------------------------------------------------------------
+def resolve_member(config: dict[str, Any], raw_id: str, pool: str = "auto") -> tuple[str, str]:
+    key = (raw_id or "").strip()
+    if not key:
+        raise KeyError(raw_id)
+    if pool not in ("auto",) + POOLS:
+        raise ValueError(f"Invalid --pool '{pool}'. Choose from auto|brains|hands|channels.")
+    if key in LEGACY_ALIASES:
+        alias_pool, alias_id = LEGACY_ALIASES[key]
+        if pool in ("auto", alias_pool) and alias_id in config.get(alias_pool, {}):
+            return alias_pool, alias_id
+    if pool == "auto":
+        for name in POOLS:
+            if key in config.get(name, {}):
+                return name, key
+        raise KeyError(key)
+    if key in config.get(pool, {}):
+        return pool, key
+    raise KeyError(key)
+
+
+# ---------------------------------------------------------------------------
+# Board rendering
+# ---------------------------------------------------------------------------
 def hand_location_text(meta: dict[str, Any]) -> str:
     parts: list[str] = []
     for key in ("exchange_dir", "path", "endpoint", "exe"):
@@ -105,11 +187,12 @@ def render_board(config: dict[str, Any], config_path: Path, board_path: Path) ->
     ts = now_iso()
 
     lines: list[str] = [
-        "# v0.3 当前手开关状态看板（自动渲染，请勿手工修改）",
+        "# v0.4 当前手开关状态看板（自动渲染，请勿手工修改）",
         "",
         f"> 配置文件：`{config_path}`  ",
         f"> 最近渲染：`{ts}`  ",
         f"> 总计：`{total}` ｜ ✅ 已开启：`{len(enabled_ids)}` ｜ ⏸️ 已关闭：`{len(disabled_ids)}` ｜ `claude_auto_enabled`: `{str(bool(config.get('claude_auto_enabled', False))).lower()}`",
+        f"> 主脑已统一由 `brains` 池管理，见 `02_主脑\\当前大脑与渠道状态看板.md`；`antigravity_brain` 仅为向后兼容镜像。",
         "",
         "---",
         "",
@@ -120,10 +203,8 @@ def render_board(config: dict[str, Any], config_path: Path, board_path: Path) ->
     ]
 
     for hid, meta in hands.items():
-        enabled = bool(meta.get("enabled"))
-        locked = bool(meta.get("locked"))
-        state_str = "✅ 开启" if enabled else "⏸️ 关闭"
-        if locked:
+        state_str = "✅ 开启" if meta.get("enabled") else "⏸️ 关闭"
+        if meta.get("locked"):
             state_str += " (🔒锁定)"
         lines.append(
             "| `{hid}` | {state} | {label} | {eco} | {role} | {loc} |".format(
@@ -152,9 +233,6 @@ def render_board(config: dict[str, Any], config_path: Path, board_path: Path) ->
     )
 
     for hid, meta in hands.items():
-        if meta.get("locked"):
-            lines.append(f"# {hid}: 主大脑常驻锁定（不可关闭）")
-            continue
         if meta.get("enabled"):
             lines.append(
                 rf"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py disable {hid}   # 关闭 {meta.get('label', hid)}"
@@ -175,50 +253,377 @@ def render_board(config: dict[str, Any], config_path: Path, board_path: Path) ->
     atomic_write_text(board_path, "\n".join(lines))
 
 
-def build_status_payload(config: dict[str, Any], config_path: Path, board_path: Path) -> dict[str, Any]:
-    hands: dict[str, dict[str, Any]] = config.get("hands", {})
+def render_brain_board(config: dict[str, Any], config_path: Path, board_path: Path) -> None:
+    brains: dict[str, dict[str, Any]] = config.get("brains", {})
+    channels: dict[str, dict[str, Any]] = config.get("channels", {})
+    mode = compute_effective_brain_mode(config)
+    configured = str(config.get("brain_mode", "auto") or "auto")
+    primary = primary_brain_id(config)
+    seats = seat_mapping(config)
+    ts = now_iso()
+    active_brains = active_brain_ids(config)
+    active_channels = active_channel_ids(config)
+
+    mode_notes = {
+        "single": "单脑模式：唯一开启大脑全权拆解/调度/自检（省成本默认）",
+        "dual_review": "双脑互审：B1 值班规划 + B2 跨模型独立主裁",
+        "council": "多脑议会：B1 值班 / B2 主裁 / B3+ 附议，平行提案与交叉质疑",
+    }
+
+    lines: list[str] = [
+        "# v0.4 当前大脑与渠道状态看板（自动渲染，请勿手工修改）",
+        "",
+        f"> 配置文件：`{config_path}`  ",
+        f"> 最近渲染：`{ts}`  ",
+        f"> 主脑模式：`{mode}`（配置 `brain_mode`: `{configured}`）  ",
+        f"> 当前主脑：`{primary or '无'}` ｜ ✅ 已开启大脑：`{len(active_brains)}` ｜ ✅ 已启渠道：`{len(active_channels)}`",
+        f"> 模式说明：{mode_notes.get(mode, '-')}",
+        "",
+        "---",
+        "",
+        "## 一、主大脑池（可替换 / 可增减，至少保留 1 个开启）",
+        "",
+        "| Brain ID | 席位 | 状态 | 主脑 | 名称 | 提供方 / 模型 | 职责 |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    seat_of = {bid: seat for seat, bid in seats}
+    for bid, meta in brains.items():
+        enabled = bool(meta.get("enabled"))
+        seat = seat_of.get(bid, "-") if enabled else "-"
+        state_str = "✅ 开启" if enabled else "⏸️ 关闭"
+        primary_str = "⭐ 是" if (enabled and meta.get("primary")) else "-"
+        provider_model = f"{meta.get('provider', '-')} / {meta.get('model', '-')}"
+        lines.append(
+            "| `{bid}` | {seat} | {state} | {primary} | {label} | {pm} | {role} |".format(
+                bid=escape_md(bid),
+                seat=escape_md(seat),
+                state=escape_md(state_str),
+                primary=escape_md(primary_str),
+                label=escape_md(meta.get("label", bid)),
+                pm=escape_md(provider_model),
+                role=escape_md(meta.get("role", "-")),
+            )
+        )
+
+    lines.extend(
+        [
+            "",
+            "## 二、渠道开关池（飞书先行，多渠道可插拔）",
+            "",
+            "| Channel ID | 状态 | 名称 | 方向 | 职责 / 说明 |",
+            "|---|---|---|---|---|",
+        ]
+    )
+    for cid, meta in channels.items():
+        state_str = "✅ 开启" if meta.get("enabled") else "⏸️ 关闭"
+        direction = meta.get("direction", "-")
+        extra = meta.get("path") or meta.get("repo") or ""
+        role = meta.get("role", "-")
+        role_text = f"{role}（`{extra}`）" if extra else role
+        lines.append(
+            "| `{cid}` | {state} | {label} | {direction} | {role} |".format(
+                cid=escape_md(cid),
+                state=escape_md(state_str),
+                label=escape_md(meta.get("label", cid)),
+                direction=escape_md(direction),
+                role=escape_md(role_text),
+            )
+        )
+
+    lines.extend(
+        [
+            "",
+            "---",
+            "",
+            "## 三、一键命令（复制即用）",
+            "",
+            "```powershell",
+            "# 查看三池状态（只手 + 大脑 + 渠道）",
+            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py status",
+            "",
+            "# 换脑 / 增减脑",
+            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py enable claude_brain",
+            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py set-primary claude_brain",
+            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py disable google_gemini",
+            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py set-mode auto",
+            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py add --pool brains --id qwen_max --label \"Qwen 本地主脑\" --enabled",
+            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py remove --pool brains --id qwen_max",
+            "",
+            "# 渠道开关",
+            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py disable feishu --pool channels",
+            r"py D:\智能体公司\08_机房\工具\v0.3\hand_switch.py add --pool channels --id wechat_work --label \"企业微信\" --enabled",
+            "```",
+            "",
+        ]
+    )
+
+    atomic_write_text(board_path, "\n".join(lines))
+
+
+# ---------------------------------------------------------------------------
+# Status
+# ---------------------------------------------------------------------------
+def build_status_payload(
+    config: dict[str, Any], config_path: Path, board_path: Path, brain_board_path: Path
+) -> dict[str, Any]:
+    hands = config.get("hands", {})
+    brains = config.get("brains", {})
+    channels = config.get("channels", {})
     return {
         "config_path": str(config_path),
         "board_path": str(board_path),
+        "brain_board_path": str(brain_board_path),
         "claude_auto_enabled": bool(config.get("claude_auto_enabled", False)),
+        "brain_mode": str(config.get("brain_mode", "auto") or "auto"),
+        "effective_brain_mode": compute_effective_brain_mode(config),
+        "primary_brain": primary_brain_id(config),
+        "active_brains": active_brain_ids(config),
+        "disabled_brains": [b for b in brains if b not in active_brain_ids(config)],
+        "active_channels": active_channel_ids(config),
         "active_hands": [hid for hid, m in hands.items() if m.get("enabled")],
         "disabled_hands": [hid for hid, m in hands.items() if not m.get("enabled")],
+        "brains": brains,
+        "channels": channels,
         "hands": hands,
     }
 
 
-def print_status_table(config: dict[str, Any], config_path: Path, board_path: Path) -> None:
-    hands: dict[str, dict[str, Any]] = config.get("hands", {})
-    active = sum(1 for m in hands.values() if m.get("enabled"))
-    print(f"=== 智能体公司 v0.3 手开关状态 ({active}/{len(hands)} 在岗) ===")
-    print(f"Config: {config_path}")
-    print(f"Board : {board_path}")
+def print_status_table(config: dict[str, Any], config_path: Path, board_path: Path, brain_board_path: Path) -> None:
+    brains = config.get("brains", {})
+    hands = config.get("hands", {})
+    channels = config.get("channels", {})
+    mode = compute_effective_brain_mode(config)
+    print(f"=== 智能体公司 v0.4 三池状态 (模式 {mode}) ===")
+    print(f"Config      : {config_path}")
+    print(f"Hand Board  : {board_path}")
+    print(f"Brain Board : {brain_board_path}")
+
+    print(f"-- 主大脑池 ({len(active_brain_ids(config))}/{len(brains)} 开启, 主脑={primary_brain_id(config) or '无'}) --")
+    for bid, meta in brains.items():
+        flag = "ON " if meta.get("enabled") else "OFF"
+        star = " *PRIMARY*" if meta.get("enabled") and meta.get("primary") else ""
+        print(f"  [{flag}] {bid:<16} | {meta.get('label', bid)} ({meta.get('provider', '-')}){star}")
+
+    print(f"-- 执行手池 ({sum(1 for m in hands.values() if m.get('enabled'))}/{len(hands)} 开启) --")
     for hid, meta in hands.items():
         flag = "ON " if meta.get("enabled") else "OFF"
         lock = " [LOCKED]" if meta.get("locked") else ""
         print(f"  [{flag}]{lock:<9} {hid:<18} | {meta.get('label', hid)} ({meta.get('ecosystem', '-')})")
 
+    print(f"-- 渠道池 ({len(active_channel_ids(config))}/{len(channels)} 开启) --")
+    for cid, meta in channels.items():
+        flag = "ON " if meta.get("enabled") else "OFF"
+        print(f"  [{flag}] {cid:<16} | {meta.get('label', cid)} ({meta.get('direction', '-')})")
+
 
 def cmd_status(args: argparse.Namespace) -> int:
     config = load_config(args.config)
     render_board(config, args.config, args.board_out)
+    render_brain_board(config, args.config, args.brain_board_out)
     if args.json:
-        print(json.dumps(build_status_payload(config, args.config, args.board_out), ensure_ascii=False, indent=2))
+        print(
+            json.dumps(
+                build_status_payload(config, args.config, args.board_out, args.brain_board_out),
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
     else:
-        print_status_table(config, args.config, args.board_out)
+        print_status_table(config, args.config, args.board_out, args.brain_board_out)
     return 0
 
 
-def cmd_switch(args: argparse.Namespace, mode: str) -> int:
-    config = load_config(args.config)
-    hands: dict[str, dict[str, Any]] = config.get("hands", {})
-    hand_id = args.hand_id
+# ---------------------------------------------------------------------------
+# Brain mutation with min_active_brains >= 1 guard
+# ---------------------------------------------------------------------------
+def promote_primary_if_missing(config: dict[str, Any]) -> None:
+    brains = config.get("brains", {})
+    enabled = active_brain_ids(config)
+    if not enabled:
+        return
+    if not any(brains[b].get("primary") for b in enabled):
+        brains[enabled[0]]["primary"] = True
 
-    if hand_id not in hands:
-        print(f"ERROR: unknown hand_id '{hand_id}'. Valid IDs: {', '.join(hands.keys())}", file=sys.stderr)
+
+def set_brain_enabled(config: dict[str, Any], brain_id: str, target: bool) -> int:
+    brains = config.get("brains", {})
+    entry = brains[brain_id]
+    current = bool(entry.get("enabled"))
+    if not target and current:
+        enabled = active_brain_ids(config)
+        if len(enabled) <= 1:
+            print(
+                "ERROR: 至少保留 1 个开启的主大脑，请先开启替代大脑"
+                "（如 claude_brain / openai_codex）后再关闭当前大脑",
+                file=sys.stderr,
+            )
+            return 2
+
+    entry["enabled"] = target
+    if target:
+        entry.setdefault("primary", False)
+        promote_primary_if_missing(config)
+        return 0
+
+    if entry.get("primary"):
+        entry["primary"] = False
+        promote_primary_if_missing(config)
+    return 0
+
+
+def cmd_set_primary(args: argparse.Namespace) -> int:
+    config = load_config(args.config)
+    brains = config.get("brains", {})
+    bid = args.brain_id.strip()
+    if bid in LEGACY_ALIASES:
+        bid = LEGACY_ALIASES[bid][1]
+    if bid not in brains:
+        print(f"ERROR: unknown brain_id '{bid}'. Valid IDs: {', '.join(brains.keys())}", file=sys.stderr)
         return 2
 
-    entry = hands[hand_id]
+    for other, meta in brains.items():
+        meta["primary"] = False
+    brains[bid]["enabled"] = True
+    brains[bid]["primary"] = True
+
+    save_config_atomic(args.config, config)
+    render_board(config, args.config, args.board_out)
+    render_brain_board(config, args.config, args.brain_board_out)
+
+    payload = {
+        "action": "set-primary",
+        "brain_id": bid,
+        "primary_brain": primary_brain_id(config),
+        "effective_brain_mode": compute_effective_brain_mode(config),
+        "active_brains": active_brain_ids(config),
+        "brain_board_path": str(args.brain_board_out),
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2) if args.json else f"[OK] primary brain -> {bid}")
+    return 0
+
+
+def cmd_set_mode(args: argparse.Namespace) -> int:
+    config = load_config(args.config)
+    if args.mode not in BRAIN_MODES:
+        print(f"ERROR: invalid mode '{args.mode}'. Choose from {', '.join(BRAIN_MODES)}", file=sys.stderr)
+        return 2
+    config["brain_mode"] = args.mode
+    save_config_atomic(args.config, config)
+    render_board(config, args.config, args.board_out)
+    render_brain_board(config, args.config, args.brain_board_out)
+    payload = {
+        "action": "set-mode",
+        "brain_mode": args.mode,
+        "effective_brain_mode": compute_effective_brain_mode(config),
+        "active_brains": active_brain_ids(config),
+        "brain_board_path": str(args.brain_board_out),
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2) if args.json else f"[OK] brain_mode -> {args.mode} (effective: {compute_effective_brain_mode(config)})")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Add / remove members
+# ---------------------------------------------------------------------------
+def cmd_add(args: argparse.Namespace) -> int:
+    config = load_config(args.config)
+    pool = args.pool
+    member_id = args.id.strip()
+    if not member_id:
+        print("ERROR: --id must not be empty.", file=sys.stderr)
+        return 2
+    pool_data = config.setdefault(pool, {})
+    if member_id in pool_data:
+        print(f"ERROR: '{member_id}' already exists in pool '{pool}'.", file=sys.stderr)
+        return 2
+
+    entry: dict[str, Any] = {
+        "enabled": bool(args.enabled),
+        "label": args.label.strip(),
+        "role": args.role.strip(),
+    }
+    if args.ecosystem.strip():
+        entry["ecosystem"] = args.ecosystem.strip()
+    if pool == "brains":
+        entry["primary"] = False
+    if pool == "channels":
+        entry["direction"] = args.ecosystem.strip() or "bidirectional"
+
+    pool_data[member_id] = entry
+    if pool == "brains" and args.enabled:
+        promote_primary_if_missing(config)
+
+    save_config_atomic(args.config, config)
+    render_board(config, args.config, args.board_out)
+    render_brain_board(config, args.config, args.brain_board_out)
+    payload = {
+        "action": "add",
+        "pool": pool,
+        "id": member_id,
+        "enabled": bool(args.enabled),
+        "effective_brain_mode": compute_effective_brain_mode(config),
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2) if args.json else f"[OK] added {pool}/{member_id} (enabled={bool(args.enabled)})")
+    return 0
+
+
+def cmd_remove(args: argparse.Namespace) -> int:
+    config = load_config(args.config)
+    pool = args.pool
+    member_id = args.id.strip()
+    pool_data = config.get(pool, {})
+    if member_id not in pool_data:
+        print(f"ERROR: '{member_id}' not found in pool '{pool}'.", file=sys.stderr)
+        return 2
+
+    if pool == "brains" and pool_data[member_id].get("enabled"):
+        enabled = active_brain_ids(config)
+        if len(enabled) <= 1:
+            print(
+                "ERROR: 至少保留 1 个开启的主大脑，请先开启替代大脑"
+                "（如 claude_brain / openai_codex）后再删除当前大脑",
+                file=sys.stderr,
+            )
+            return 2
+
+    was_primary = bool(pool_data[member_id].get("primary"))
+    del pool_data[member_id]
+    if pool == "brains" and was_primary:
+        promote_primary_if_missing(config)
+
+    save_config_atomic(args.config, config)
+    render_board(config, args.config, args.board_out)
+    render_brain_board(config, args.config, args.brain_board_out)
+    payload = {
+        "action": "remove",
+        "pool": pool,
+        "id": member_id,
+        "effective_brain_mode": compute_effective_brain_mode(config),
+        "active_brains": active_brain_ids(config),
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2) if args.json else f"[OK] removed {pool}/{member_id}")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Enable / disable / toggle / check
+# ---------------------------------------------------------------------------
+def cmd_switch(args: argparse.Namespace, mode: str) -> int:
+    config = load_config(args.config)
+    try:
+        pool, member_id = resolve_member(config, args.hand_id, getattr(args, "pool", "auto"))
+    except KeyError:
+        valid: list[str] = []
+        for name in POOLS:
+            valid.extend(config.get(name, {}).keys())
+        print(f"ERROR: unknown id '{args.hand_id}'. Valid IDs: {', '.join(valid)}", file=sys.stderr)
+        return 2
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+    pool_data = config.get(pool, {})
+    entry = pool_data[member_id]
     current = bool(entry.get("enabled", False))
     if mode == "enable":
         target = True
@@ -227,49 +632,81 @@ def cmd_switch(args: argparse.Namespace, mode: str) -> int:
     else:
         target = not current
 
-    if entry.get("locked") and not target:
-        print(f"ERROR: hand '{hand_id}' is locked=true and cannot be disabled.", file=sys.stderr)
-        return 2
-
-    entry["enabled"] = target
-    if hand_id == "claude_auto":
-        config["claude_auto_enabled"] = target
+    if pool == "brains":
+        rc = set_brain_enabled(config, member_id, target)
+        if rc != 0:
+            return rc
+    else:
+        if entry.get("locked") and not target:
+            print(f"ERROR: member '{member_id}' is locked=true and cannot be disabled.", file=sys.stderr)
+            return 2
+        entry["enabled"] = target
+        if pool == "hands" and member_id == "claude_auto":
+            config["claude_auto_enabled"] = target
 
     save_config_atomic(args.config, config)
     render_board(config, args.config, args.board_out)
+    render_brain_board(config, args.config, args.brain_board_out)
 
     if args.json:
         payload = {
             "action": mode,
-            "hand_id": hand_id,
+            "pool": pool,
+            "id": member_id,
             "previous": current,
             "enabled": target,
             "claude_auto_enabled": bool(config.get("claude_auto_enabled", False)),
+            "effective_brain_mode": compute_effective_brain_mode(config),
+            "active_brains": active_brain_ids(config),
+            "primary_brain": primary_brain_id(config),
             "board_path": str(args.board_out),
+            "brain_board_path": str(args.brain_board_out),
         }
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         state_word = "ON" if target else "OFF"
-        print(f"[OK] {hand_id}: {'ON' if current else 'OFF'} -> {state_word}")
-        print_status_table(config, args.config, args.board_out)
+        print(f"[OK] {pool}/{member_id}: {'ON' if current else 'OFF'} -> {state_word}")
+        print_status_table(config, args.config, args.board_out, args.brain_board_out)
     return 0
 
 
 def cmd_check(args: argparse.Namespace) -> int:
     config = load_config(args.config)
-    hands: dict[str, dict[str, Any]] = config.get("hands", {})
-    hand_id = args.hand_id
-    if hand_id not in hands:
-        print(f"ERROR: unknown hand_id '{hand_id}'. Valid IDs: {', '.join(hands.keys())}", file=sys.stderr)
+    try:
+        pool, member_id = resolve_member(config, args.hand_id, getattr(args, "pool", "auto"))
+    except KeyError:
+        valid: list[str] = []
+        for name in POOLS:
+            valid.extend(config.get(name, {}).keys())
+        print(f"ERROR: unknown id '{args.hand_id}'. Valid IDs: {', '.join(valid)}", file=sys.stderr)
         return 2
-    enabled = bool(hands[hand_id].get("enabled", False))
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+    entry = config.get(pool, {})[member_id]
+    enabled = bool(entry.get("enabled", False))
     if args.json:
-        print(json.dumps({"hand_id": hand_id, "enabled": enabled, "locked": bool(hands[hand_id].get("locked", False))}, ensure_ascii=False))
+        print(
+            json.dumps(
+                {
+                    "id": member_id,
+                    "pool": pool,
+                    "enabled": enabled,
+                    "locked": bool(entry.get("locked", False)),
+                    "primary": bool(entry.get("primary", False)),
+                },
+                ensure_ascii=False,
+            )
+        )
     else:
-        print(f"{hand_id}: {'ENABLED' if enabled else 'DISABLED'}")
+        print(f"{pool}/{member_id}: {'ENABLED' if enabled else 'DISABLED'}")
     return 0 if enabled else 3
 
 
+# ---------------------------------------------------------------------------
+# Dispatch (hands only, unchanged gate semantics)
+# ---------------------------------------------------------------------------
 def is_process_running(exe_path: str) -> bool:
     exe_name = Path(exe_path).name
     if not exe_name:
@@ -458,41 +895,79 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
     return 0
 
 
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
 def build_parser() -> argparse.ArgumentParser:
-    # Shared parent allows --config and --board-out either before or after the subcommand.
+    # Shared parent allows --config / board paths either before or after the subcommand.
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument("--config", type=Path, default=argparse.SUPPRESS, help="Path to company config JSON")
-    shared.add_argument("--board-out", type=Path, default=argparse.SUPPRESS, help="Path to render status board markdown")
+    shared.add_argument("--board-out", type=Path, default=argparse.SUPPRESS, help="Path to render hand status board markdown")
+    shared.add_argument(
+        "--brain-board-out",
+        type=Path,
+        default=argparse.SUPPRESS,
+        help="Path to render brain/channel status board markdown",
+    )
 
-    parser = argparse.ArgumentParser(description="v0.3 Hand Feature-Flag Switch & Dispatcher CLI")
+    parser = argparse.ArgumentParser(description="v0.4 Brain/Hand/Channel Pool Switch & Dispatcher CLI")
     parser.add_argument("--config", type=Path, default=resolve_default_config(), help="Path to company config JSON")
-    parser.add_argument("--board-out", type=Path, default=DEFAULT_BOARD_PATH, help="Path to render status board markdown")
+    parser.add_argument("--board-out", type=Path, default=DEFAULT_BOARD_PATH, help="Path to render hand status board markdown")
+    parser.add_argument(
+        "--brain-board-out",
+        type=Path,
+        default=DEFAULT_BRAIN_BOARD_PATH,
+        help="Path to render brain/channel status board markdown",
+    )
 
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_status = sub.add_parser("status", parents=[shared], help="Show hand status table and render status board")
+    p_status = sub.add_parser("status", parents=[shared], help="Show brains/hands/channels status and render boards")
     p_status.add_argument("--json", action="store_true", help="Output JSON")
     p_status.set_defaults(func=cmd_status)
 
-    p_enable = sub.add_parser("enable", parents=[shared], help="Enable a hand")
-    p_enable.add_argument("hand_id", help="Hand identifier")
-    p_enable.add_argument("--json", action="store_true", help="Output JSON")
-    p_enable.set_defaults(func=lambda a: cmd_switch(a, "enable"))
+    for name, mode, desc in (
+        ("enable", "enable", "Enable a brain/hand/channel"),
+        ("disable", "disable", "Disable a brain/hand/channel"),
+        ("toggle", "toggle", "Toggle a brain/hand/channel"),
+    ):
+        p = sub.add_parser(name, parents=[shared], help=desc)
+        p.add_argument("hand_id", help="Member identifier (auto-resolved across pools)")
+        p.add_argument("--pool", default="auto", choices=("auto",) + POOLS, help="Target pool (default auto)")
+        p.add_argument("--json", action="store_true", help="Output JSON")
+        p.set_defaults(func=lambda a, m=mode: cmd_switch(a, m))
 
-    p_disable = sub.add_parser("disable", parents=[shared], help="Disable a hand")
-    p_disable.add_argument("hand_id", help="Hand identifier")
-    p_disable.add_argument("--json", action="store_true", help="Output JSON")
-    p_disable.set_defaults(func=lambda a: cmd_switch(a, "disable"))
-
-    p_toggle = sub.add_parser("toggle", parents=[shared], help="Toggle a hand")
-    p_toggle.add_argument("hand_id", help="Hand identifier")
-    p_toggle.add_argument("--json", action="store_true", help="Output JSON")
-    p_toggle.set_defaults(func=lambda a: cmd_switch(a, "toggle"))
-
-    p_check = sub.add_parser("check", parents=[shared], help="Check if a hand is enabled (0=on, 3=off, 2=unknown)")
-    p_check.add_argument("hand_id", help="Hand identifier")
+    p_check = sub.add_parser("check", parents=[shared], help="Check if a member is enabled (0=on, 3=off, 2=unknown)")
+    p_check.add_argument("hand_id", help="Member identifier (auto-resolved across pools)")
+    p_check.add_argument("--pool", default="auto", choices=("auto",) + POOLS, help="Target pool (default auto)")
     p_check.add_argument("--json", action="store_true", help="Output JSON")
     p_check.set_defaults(func=cmd_check)
+
+    p_primary = sub.add_parser("set-primary", parents=[shared], help="Set a brain as primary (auto-enables it)")
+    p_primary.add_argument("brain_id", help="Brain identifier")
+    p_primary.add_argument("--json", action="store_true", help="Output JSON")
+    p_primary.set_defaults(func=cmd_set_primary)
+
+    p_mode = sub.add_parser("set-mode", parents=[shared], help="Set brain_mode (auto|single|dual_review|council)")
+    p_mode.add_argument("mode", choices=BRAIN_MODES, help="Collaboration mode")
+    p_mode.add_argument("--json", action="store_true", help="Output JSON")
+    p_mode.set_defaults(func=cmd_set_mode)
+
+    p_add = sub.add_parser("add", parents=[shared], help="Add a new member to a pool")
+    p_add.add_argument("--pool", required=True, choices=POOLS, help="Target pool")
+    p_add.add_argument("--id", required=True, help="New member ID (kebab_or_snake)")
+    p_add.add_argument("--label", required=True, help="Display name")
+    p_add.add_argument("--ecosystem", default="", help="Ecosystem/provider (channels: direction)")
+    p_add.add_argument("--role", default="", help="Responsibility summary")
+    p_add.add_argument("--enabled", action="store_true", help="Enable immediately (default off)")
+    p_add.add_argument("--json", action="store_true", help="Output JSON")
+    p_add.set_defaults(func=cmd_add)
+
+    p_remove = sub.add_parser("remove", parents=[shared], help="Remove a member from a pool")
+    p_remove.add_argument("--pool", required=True, choices=POOLS, help="Target pool")
+    p_remove.add_argument("--id", required=True, help="Member ID to remove")
+    p_remove.add_argument("--json", action="store_true", help="Output JSON")
+    p_remove.set_defaults(func=cmd_remove)
 
     p_dispatch = sub.add_parser("dispatch", parents=[shared], help="Gate and dispatch task package to an enabled hand")
     p_dispatch.add_argument("--hand", required=True, help="Target hand_id")

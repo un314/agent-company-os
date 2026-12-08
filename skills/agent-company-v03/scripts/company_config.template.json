@@ -14,10 +14,11 @@
   "hands": {
     "antigravity_brain": {
       "enabled": true,
-      "locked": true,
-      "label": "Antigravity 主大脑",
+      "locked": false,
+      "label": "Antigravity 主大脑（向后兼容镜像）",
       "ecosystem": "Google Gemini 4",
-      "role": "唯一总控大脑、图纸拆解、核心研发与独立验收（常驻不可关闭）"
+      "role": "兼容镜像：主脑统一由 brains.google_gemini 管理，请改用 hand_switch.py --pool brains 操作",
+      "mirror_of": "brains.google_gemini"
     },
     "scripts": {
       "enabled": true,
@@ -79,6 +80,89 @@
       "label": "Claude 自动流水线开关",
       "ecosystem": "Anthropic Claude (Manual Only)",
       "role": "默认关闭（防刷爆周配额），仅保留用户手动终审"
+    }
+  },
+  "brain_mode": "auto",
+  "brains": {
+    "google_gemini": {
+      "enabled": true,
+      "primary": true,
+      "label": "Google Gemini 主脑",
+      "provider": "Google Antigravity",
+      "model": "Gemini 4 Neon",
+      "role": "唯一总控/默认主脑，负责拆解、调度与验收"
+    },
+    "claude_brain": {
+      "enabled": false,
+      "primary": false,
+      "label": "Anthropic Claude 主脑",
+      "provider": "Anthropic / Claude Code",
+      "model": "Claude Opus/Sonnet",
+      "role": "备选替换主脑或双脑/议会主裁"
+    },
+    "openai_codex": {
+      "enabled": false,
+      "primary": false,
+      "label": "OpenAI ChatGPT / Codex 主脑",
+      "provider": "OpenAI",
+      "model": "GPT / Codex",
+      "role": "备选替换主脑或议会附议"
+    },
+    "deepseek_r1": {
+      "enabled": false,
+      "primary": false,
+      "label": "DeepSeek-R1 推理主脑",
+      "provider": "DeepSeek",
+      "model": "DeepSeek-R1",
+      "role": "高性价比深度推理备选脑"
+    },
+    "grok_brain": {
+      "enabled": false,
+      "primary": false,
+      "label": "xAI Grok 战略外脑",
+      "provider": "xAI",
+      "model": "Grok",
+      "role": "外部舆情与反方审视备选脑"
+    }
+  },
+  "channels": {
+    "feishu": {
+      "enabled": true,
+      "label": "飞书指挥群通道",
+      "direction": "bidirectional",
+      "role": "手机/PC 下行推卡与上行指令接收（当前主力前台）"
+    },
+    "local_exchange": {
+      "enabled": true,
+      "label": "本地交换区通道",
+      "direction": "local",
+      "path": "D:\\智能体公司\\_交换区",
+      "role": "零延迟大文件与交接包本地秒读"
+    },
+    "github_mailbox": {
+      "enabled": true,
+      "label": "GitHub 任务箱与技能库",
+      "direction": "bidirectional",
+      "repo": "un314/plugin-vault",
+      "role": "跨端任务留痕与技能永久备份"
+    },
+    "wechat_work": {
+      "enabled": false,
+      "label": "企业微信 / 微信通知通道",
+      "direction": "bidirectional",
+      "role": "预留腾讯生态消息通道（默认关闭）"
+    },
+    "clawchat": {
+      "enabled": false,
+      "label": "ClawChat / OpenClaw 通道",
+      "direction": "bidirectional",
+      "role": "预留多群聊桥接通道（默认关闭）"
+    },
+    "slack_discord": {
+      "enabled": false,
+      "label": "Slack / Discord 通道",
+      "direction": "bidirectional",
+      "role": "预留海外团队协同通道（默认关闭）"
     }
   }
 }

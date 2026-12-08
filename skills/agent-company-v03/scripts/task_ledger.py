@@ -94,6 +94,10 @@ def resolve_config_path(config_path: Path | None = None) -> Path | None:
 
 
 def load_hands_registry(config_path: Path | None = None) -> dict[str, dict[str, Any]]:
+    return load_company_config(config_path).get("hands") or {}
+
+
+def load_company_config(config_path: Path | None = None) -> dict[str, Any]:
     resolved = resolve_config_path(config_path)
     if resolved is None or not resolved.exists():
         return {}
@@ -101,8 +105,33 @@ def load_hands_registry(config_path: Path | None = None) -> dict[str, dict[str, 
         data = json.loads(resolved.read_text(encoding="utf-8"))
     except Exception:
         return {}
-    hands = data.get("hands") if isinstance(data, dict) else None
-    return hands if isinstance(hands, dict) else {}
+    return data if isinstance(data, dict) else {}
+
+
+def format_brain_summary_line(config: dict[str, Any]) -> str:
+    brains = config.get("brains") if isinstance(config.get("brains"), dict) else {}
+    channels = config.get("channels") if isinstance(config.get("channels"), dict) else {}
+    if not brains and not channels:
+        return "> 主脑模式：_未加载 brains 配置_"
+    active_brains = [bid for bid, m in brains.items() if m.get("enabled")]
+    configured_mode = str(config.get("brain_mode", "auto") or "auto")
+    if configured_mode in ("single", "dual_review", "council"):
+        mode = configured_mode
+    elif len(active_brains) <= 1:
+        mode = "single"
+    elif len(active_brains) == 2:
+        mode = "dual_review"
+    else:
+        mode = "council"
+    primary = next((bid for bid in active_brains if brains[bid].get("primary")), None)
+    if primary is None and active_brains:
+        primary = active_brains[0]
+    active_channels = [cid for cid, m in channels.items() if m.get("enabled")]
+    return (
+        f"> 主脑模式：`{mode}`｜当前主脑：`{primary or '无'}`｜"
+        f"启用大脑：{', '.join(f'`{b}`' for b in active_brains) if active_brains else '无'}｜"
+        f"已启渠道：{', '.join(f'`{c}`' for c in active_channels) if active_channels else '无'}"
+    )
 
 
 def format_hands_summary_line(hands: dict[str, dict[str, Any]]) -> str:
@@ -182,7 +211,9 @@ def format_checklist_progress(checklist: list[dict[str, Any]]) -> str:
 def render_board(data: dict[str, Any], board_path: Path, config_path: Path | None = None) -> None:
     tasks: list[dict[str, Any]] = data.get("tasks", [])
     updated_at = data.get("updated_at", now_iso())
-    hands_line = format_hands_summary_line(load_hands_registry(config_path))
+    company_config = load_company_config(config_path)
+    hands_line = format_hands_summary_line(company_config.get("hands") or {})
+    brain_line = format_brain_summary_line(company_config)
 
     counts = {s: 0 for s in VALID_STATUSES}
     for task in tasks:
@@ -200,6 +231,7 @@ def render_board(data: dict[str, Any], board_path: Path, config_path: Path | Non
         f"> 最近更新：`{updated_at}`  ",
         f"> 总计：`{len(tasks)}` ｜ 执行中：`{counts['in_progress']}` ｜ 待审批：`{counts['pending_approval']}` ｜ 待执行：`{counts['queued']}` ｜ 阻塞：`{counts['blocked']}` ｜ 已交付：`{counts['delivered']}`  ",
         hands_line,
+        brain_line,
         "",
         "---",
         "",
