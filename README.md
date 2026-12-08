@@ -24,7 +24,7 @@
 3. **跨端协同割裂**：移动端（如飞书）下发任务与本机自动执行之间缺少统一的任务账本与权限门禁。
 4. **经验难以沉淀**：已验证的多步骤操作停留在对话上下文中，未转化为可重复执行的确定性脚本。
 
-本项目提供一套零外部 Python 依赖、可移植的「三池解耦」编排底座，并配套结构化开源项目索引（`manifest.json`，当前收录 79 个项目）与标准化技能库（`skills/`，当前包含 45 个技能包），用于按成本阶梯调度多模型与本地脚本。
+本项目提供一套零外部 Python 依赖、可移植的「三池解耦」编排底座，并配套结构化开源项目索引（`manifest.json`，当前收录 89 个项目）与标准化技能库（`skills/`，当前包含 46 个技能包），用于按成本阶梯调度多模型与本地脚本。
 
 ---
 
@@ -82,7 +82,7 @@ flowchart TD
 | `PROJECTS.md` | 总索引页 | 全部已收录项目的可读目录，链接至上游仓库与说明页 |
 | `projects/<name>/README.md` | 项目档案 | 各收录项目的独立档案（用途、拉取命令与注意事项） |
 | `categories/` | 分类索引 | 按领域划分：`ai.md`（AI 框架与智能体）、`resources.md`（工具资源）、`life-tech.md`（生活与科技）、`browsers.md`（浏览器引擎） |
-| `skills/` | 技能资产库 | 45 个标准化 AI 技能包（`SKILL.md` + `scripts/`），兼容 Antigravity 与 Trae |
+| `skills/` | 技能资产库 | 46 个标准化 AI 技能包（`SKILL.md` + `scripts/`），兼容 Antigravity 与 Trae |
 | `scripts/` | 仓库运维 | `fetch-project.ps1`（按需浅克隆至 `%TEMP%`，用完 `-Clean` 清理）、`fetch-skill.ps1`、`sync-skills.ps1`、`push-api.ps1` |
 | `bootstrap.ps1` / `verify.ps1` | 环境恢复 | 换机或重装系统后的目录恢复与可用性校验脚本 |
 | `STATUS.md` | 状态记录 | 仓库维护与组件部署状态快照 |
