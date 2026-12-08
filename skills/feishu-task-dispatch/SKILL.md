@@ -1,6 +1,6 @@
 ---
 name: feishu-task-dispatch
-description: "飞书指挥群双路由规则（线路 B）：收到白名单用户的「任务：…」消息时自动调用 start_antigravity_task.ps1 上行派单；收到口语化开关指令（如「把腾讯关了」「开启 WorkBuddy」「把主脑换成 Claude」「暂停飞书推送」「看看现在开了哪些大脑和手」）时自动调用 hand_switch.py 代点 brains/hands/channels 三池开关并推送飞书确认卡片，严禁让用户手敲命令。"
+description: "飞书指挥群三路由规则（线路 B）：收到白名单用户的「任务：…」消息时自动调用 start_antigravity_task.ps1 上行派单；收到口语化开关指令（如「把腾讯关了」「开启 WorkBuddy」「把主脑换成 Claude」「暂停飞书推送」「看看现在开了哪些大脑和手」）时自动调用 hand_switch.py 代点 brains/hands/channels 三池开关并推送飞书确认卡片；收到「检测一下」「体检」「系统体检」「检查状态」时直接运行 company_doctor.ps1 并回报结果。严禁让用户手敲命令。"
 ---
 
 # 飞书接单与口语化手开关（线路 B）
@@ -85,6 +85,21 @@ powershell -ExecutionPolicy Bypass -File "D:\智能体公司\08_机房\工具\v0
   py "D:\智能体公司\08_机房\工具\v0.3\hand_switch.py" remove --pool hands --id jianying
   ```
 - 退出码 `2` 表示被安全红线拦截（例如关闭最后一个开启的大脑）；直接回复明确原因，不要绕开。
+
+---
+
+## 分支三：一键检测 / 系统体检（消息匹配「检测一下」「体检」「系统体检」「检查状态」）
+**不要自己东拼西凑命令**，直接执行唯一的体检脚本：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "D:\智能体公司\08_机房\工具\v0.3\company_doctor.ps1"
+```
+
+规则：
+- 把脚本输出的 6 项体检简报（配置安全基线 / 运行环境 / 三池摘要 / 待接单队列 / Git 与插件镜像 / 全量自检）直接简明回复到飞书群，保留 PASS / WARN / FAIL 状态。
+- **严禁**在群消息中输出 Webhook、Secret、Token 等任何凭据明文；脚本本身只回报长度与布尔值。
+- 用户要求顺带全量自检时追加 `-Full`；要求自动修复插件镜像时追加 `-FixMirror`（先征得用户同意）。
+- 不修改、不重写 `08_机房\工具\v0.3\` 下脚本；不追加其它命令。
 
 ---
 
