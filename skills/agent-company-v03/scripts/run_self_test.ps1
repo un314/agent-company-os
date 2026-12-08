@@ -14,6 +14,8 @@ $OllamaScript = Join-Path $ToolDir "ollama_compress.py"
 $ScoutScript = Join-Path $ToolDir "github_scout.py"
 $CodifyScript = Join-Path $ToolDir "codify_to_vault.py"
 $HandSwitchScript = Join-Path $ToolDir "hand_switch.py"
+$WatchInboxScript = Join-Path $ToolDir "watch_inbox.ps1"
+$DoctorScript = Join-Path $ToolDir "company_doctor.ps1"
 $ProdLedgerPath = Join-Path $CompanyRoot "_同步\tasks_v03.json"
 $ProdBoardPath = Join-Path $CompanyRoot "04_工作面\v0.3_任务总看板.md"
 $QueueDir = Join-Path $CompanyRoot "_交换区\Antigravity-待接单"
@@ -355,6 +357,67 @@ try {
     Add-TestResult -Name "10. paths_util.py Portable Paths & No Hardcoded User" -Passed $pathsOk -Detail "paths_util=$hasPathsUtil, company_home=$companyHomeOut, vault=$vaultOut, py_files=$($pyFiles.Count), hardcoded_user=$($hardcoded.Count)"
 } catch {
     Add-TestResult -Name "10. paths_util.py Portable Paths & No Hardcoded User" -Passed $false -Detail $_.Exception.Message
+}
+
+# Test 11: watch_inbox.ps1 empty-queue silent exit + dry-run recognition (never touches production queue)
+$tmpInboxDir = $null
+try {
+    $guid11 = [Guid]::NewGuid().ToString("N")
+    $tmpInboxDir = Join-Path $env:TEMP "inbox_selftest_$guid11"
+    New-Item -ItemType Directory -Path $tmpInboxDir -Force | Out-Null
+
+    $prodQueueBefore = @(Get-ChildItem -Path $QueueDir -Filter "TASK-*.md" -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    $prodStatePath = Join-Path $CompanyRoot "_同步\inbox_notified.json"
+    $prodStateBefore = if (Test-Path -LiteralPath $prodStatePath) { (Get-FileHash -LiteralPath $prodStatePath -Algorithm SHA256).Hash } else { "" }
+
+    $sw11 = [System.Diagnostics.Stopwatch]::StartNew()
+    $emptyOut = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $WatchInboxScript -QueueDir $tmpInboxDir 2>&1)
+    $emptyExit = $LASTEXITCODE
+    $sw11.Stop()
+    $silent = (($emptyOut -join "").Trim().Length -eq 0)
+
+    $ticketName = "TASK-SELFTEST-01.md"
+    $ticketPath = Join-Path $tmpInboxDir $ticketName
+    [System.IO.File]::WriteAllText($ticketPath, "# 自检临时工单`n", (New-Object System.Text.UTF8Encoding($false)))
+    $dryOut = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $WatchInboxScript -QueueDir $tmpInboxDir -DryRun 2>&1)
+    $dryExit = $LASTEXITCODE
+    $dryText = ($dryOut -join "`n")
+    $recognized = $dryText.Contains($ticketName)
+    $tempStateCreated = Test-Path -LiteralPath (Join-Path $tmpInboxDir ".inbox_notified.json")
+
+    $prodQueueAfter = @(Get-ChildItem -Path $QueueDir -Filter "TASK-*.md" -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    $prodStateAfter = if (Test-Path -LiteralPath $prodStatePath) { (Get-FileHash -LiteralPath $prodStatePath -Algorithm SHA256).Hash } else { "" }
+    $prodUntouched = ((@($prodQueueBefore) -join "|") -eq (@($prodQueueAfter) -join "|")) -and ($prodStateBefore -eq $prodStateAfter)
+
+    $t11Ok = ($emptyExit -eq 0) -and $silent -and ($sw11.ElapsedMilliseconds -lt 5000) -and ($dryExit -eq 0) -and $recognized -and (-not $tempStateCreated) -and $prodUntouched
+    Add-TestResult -Name "11. watch_inbox.ps1 Empty-Silent & Dry-Run" -Passed $t11Ok -Detail "empty_exit=$emptyExit, silent=$silent, elapsed_ms=$($sw11.ElapsedMilliseconds), dry_exit=$dryExit, recognized=$recognized, temp_state=$tempStateCreated, prod_untouched=$prodUntouched"
+} catch {
+    Add-TestResult -Name "11. watch_inbox.ps1 Empty-Silent & Dry-Run" -Passed $false -Detail $_.Exception.Message
+} finally {
+    if ($tmpInboxDir -and (Test-Path -LiteralPath $tmpInboxDir)) {
+        Remove-Item -LiteralPath $tmpInboxDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Test 12: company_doctor.ps1 -Json exit 0 and zero real secret leakage
+try {
+    $docOut = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $DoctorScript -Json 2>&1)
+    $docExit = $LASTEXITCODE
+    $docText = ($docOut -join "`n")
+    $docObj = $docText | ConvertFrom-Json
+
+    $locCfg12 = [System.IO.File]::ReadAllText($LocalConfigPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+    $leakDetected = $false
+    $webhookVal = [string]$locCfg12.feishu_webhook_url
+    $secretVal = [string]$locCfg12.feishu_secret
+    if ($webhookVal.Length -gt 16 -and $docText.Contains($webhookVal)) { $leakDetected = $true }
+    if ($secretVal.Length -gt 8 -and $docText.Contains($secretVal)) { $leakDetected = $true }
+
+    $doctorCheckCount = @($docObj.checks).Count
+    $t12Ok = ($docExit -eq 0) -and ($docObj.overall -eq "PASS") -and ($docObj.summary.fail -eq 0) -and ($doctorCheckCount -ge 5) -and (-not $leakDetected)
+    Add-TestResult -Name "12. company_doctor.ps1 -Json & No Secret Leak" -Passed $t12Ok -Detail "exit=$docExit, overall=$($docObj.overall), checks=$doctorCheckCount, fail=$($docObj.summary.fail), leak=$leakDetected"
+} catch {
+    Add-TestResult -Name "12. company_doctor.ps1 -Json & No Secret Leak" -Passed $false -Detail $_.Exception.Message
 }
 
 Write-Output ""

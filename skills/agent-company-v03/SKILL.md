@@ -1,6 +1,6 @@
 ---
 name: agent-company-v03
-description: "Personal agent company v0.4 three-pool toolkit with portable paths_util resolution, hand/brain/channel switch, task ledger, Feishu cards, Ollama compressor, GitHub scout, vault codifier, folded status boards, and 10-test self check."
+description: "Personal agent company v0.4 three-pool toolkit with portable paths_util resolution, hand/brain/channel switch, task ledger, Feishu cards, Ollama compressor, GitHub scout, vault codifier, folded status boards, one-shot company doctor, zero-AI inbox watcher, and 12-test self check."
 ---
 
 # 智能体公司 v0.4 个人主力生产工具集 (`agent-company-v03`)
@@ -22,7 +22,10 @@ description: "Personal agent company v0.4 three-pool toolkit with portable paths
 | `ollama_compress.py` | 调用本地 Ollama（默认 `qwen2.5:3b`）预压缩长日志/长文档，支持 `--check` 健康检查 |
 | `github_scout.py` | 开工前四源检索（`plugin-vault/manifest.json`、`plugin-vault/skills/*/SKILL.md`、`08_机房/工具/v0.3/`、实时 `gh search repos`） |
 | `codify_to_vault.py` | 完工后技能沉淀：安全扫描拦截敏感信息 -> 生成 `SKILL.md` 与 `scripts/` -> 重建 `skills/README.md` -> 提交并推送 `un314/plugin-vault`；镜像目录使用 `Path.home()` 动态拼接 |
-| `run_self_test.ps1` | 10 项端到端自检（含 v0.4 三池、换脑、`min_active_brains`、渠道开关、生产密钥完整性，以及 `paths_util.py` 动态解析与 `.py` 硬编码用户路径扫描） |
+| `run_self_test.ps1` | 12 项端到端自检（含 v0.4 三池、换脑、`min_active_brains`、渠道开关、生产密钥完整性、`paths_util.py` 动态解析、`.py` 硬编码用户路径扫描，以及待接单巡检与一键体检） |
+| `company_doctor.ps1` | 一键全套体检（约 0.5 秒）：配置与安全基线、Clash/Antigravity/Ollama 在线状态、三池摘要、待接单积压、`plugin-vault` 与双镜像 SHA256 一致性；支持 `-Full`（串联自检）、`-FixMirror`（自动同步镜像）、`-Json`；**绝不回显密钥明文** |
+| `watch_inbox.ps1` | 零算力待接单巡检：空队列立即静默 `exit 0`；发现新 `TASK-*.md` 时经 `_同步\inbox_notified.json` 去重，确保 Clash/Antigravity 在线后推一条飞书汇总卡并写 `08_机房\日志\watch_inbox.log` |
+| `安装待接单巡检任务.ps1` | 后台隐藏计划任务 `AgentCompany_WatchInbox_v04` 的安装/查询/卸载（`-Status` / `-Uninstall` / `-IntervalMinutes`），0 弹窗、0 AI 算力；安装前须用户确认 |
 | `company_config.template.json` | 无敏感信息配置模板（含 `brain_mode`、5 个 `brains`、6 个 `channels`、10 项 `hands`；实际部署需复制为 `company_config.local.json` 留存本机，严禁入库） |
 
 ## 二、三池架构与自动协作模式
@@ -75,8 +78,13 @@ py "$V03\task_ledger.py" digest --json
 py "$V03\hand_switch.py" dispatch --hand workbuddy --task-id TASK-20261208-01 --title "示例" --instructions "执行步骤" --dry-run
 py "$V03\feishu_notify.py" --event accepted --task-id TASK-20261208-01 --title "示例" --risk L1 --status queued --dry-run
 
-# 7. 端到端自检（10 项）
+# 7. 端到端自检（12 项）
 powershell -NoProfile -ExecutionPolicy Bypass -File "$V03\run_self_test.ps1"
+
+# 8. 一键体检与待接单巡检（0 AI 算力）
+powershell -NoProfile -ExecutionPolicy Bypass -File "$V03\company_doctor.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$V03\company_doctor.ps1" -Json -Full
+powershell -NoProfile -ExecutionPolicy Bypass -File "$V03\watch_inbox.ps1" -DryRun
 ```
 
 ## 四、兼容性约定（v0.3 -> v0.4）

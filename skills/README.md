@@ -6,7 +6,7 @@
 
 - `acctedu-budget-assistant` — Fill acctedu budget and approval tables through the Smart Cloud Homework Assistant V3 bookmark. Use when the user says 已打开 or 接管, or asks to fill 预算 or 审批 tables. Do not use for unrelated spreadsheets.
 - `agency-agents` — 299 个专业角色代理（工程、设计、营销、财务、产品、研究、安全等 19 个部门）。当用户要求以某个专家身份工作，或需要特定领域专家介入时使用。
-- `agent-company-v03` — Personal agent company v0.4 three-pool toolkit with portable paths_util resolution, hand/brain/channel switch, task ledger, Feishu cards, Ollama compressor, GitHub scout, vault codifier, folded status boards, and 10-test self check.
+- `agent-company-v03` — Personal agent company v0.4 three-pool toolkit with portable paths_util resolution, hand/brain/channel switch, task ledger, Feishu cards, Ollama compressor, GitHub scout, vault codifier, folded status boards, one-shot company doctor, zero-AI inbox watcher, and 12-test self check.
 - `agile-pm-workflow` — Guides novice PMs through a 7-step agile workflow: dialogue-based requirement gathering, drafting PRD skeleton, HTML prototype creation (via frontend-design), mermaid flowcharts, and final PRD with iframe slices.
 - `algorithmic-art` — Creating algorithmic art using p5.js with seeded randomness and interactive parameter exploration. Use this when users request creating art using code, generative art, algorithmic art, flow fields, or particle systems. Create original algorithmic art rather than copying existing artists' work to avoid copyright violations.
 - `alipay-aipay` — >-
@@ -18,7 +18,7 @@
 - `diagnosing-superpowers` — Use when a superpowers session went wrong and your human partner wants to know why — repeated work, ignored plans, stumbles, poor results, a skill that didn't fire, "it took too long", "why is it so expensive", "what is it doing" — or wants to build a bug report for the superpowers maintainers, for the current session or a past one identified by id or path, on any harness.
 - `dispatching-parallel-agents` — Use when facing 2+ independent tasks that can be worked on without shared state or sequential dependencies
 - `executing-plans` — Use when executing an implementation plan in the current session as the implementer yourself — your human partner chose inline execution, or no subagent tool is available
-- `feishu-task-dispatch` — 飞书指挥群双路由规则（线路 B）：收到白名单用户的「任务：…」消息时自动调用 start_antigravity_task.ps1 上行派单；收到口语化开关指令（如「把腾讯关了」「开启 WorkBuddy」「把主脑换成 Claude」「暂停飞书推送」「看看现在开了哪些大脑和手」）时自动调用 hand_switch.py 代点 brains/hands/channels 三池开关并推送飞书确认卡片，严禁让用户手敲命令。
+- `feishu-task-dispatch` — 飞书指挥群三路由规则（线路 B）：收到白名单用户的「任务：…」消息时自动调用 start_antigravity_task.ps1 上行派单；收到口语化开关指令（如「把腾讯关了」「开启 WorkBuddy」「把主脑换成 Claude」「暂停飞书推送」「看看现在开了哪些大脑和手」）时自动调用 hand_switch.py 代点 brains/hands/channels 三池开关并推送飞书确认卡片；收到「检测一下」「体检」「系统体检」「检查状态」时直接运行 company_doctor.ps1 并回报结果。严禁让用户手敲命令。
 - `figma` — Use the Figma MCP server to fetch design context, screenshots, variables, and assets from Figma, and to translate Figma nodes into production code. Trigger when a task involves Figma URLs, node IDs, design-to-code implementation, or Figma MCP setup and troubleshooting.
 - `finishing-a-development-branch` — Use when implementation is complete, all tests pass, and you need to decide how to integrate the work
 - `gh-cli` — GitHub CLI (gh) comprehensive reference for repositories, issues, pull requests, Actions, projects, releases, gists, codespaces, organizations, extensions, and all GitHub operations from the command line.
