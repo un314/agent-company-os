@@ -973,6 +973,71 @@
                         "run":  "D:\\workbench\\bin\\xiaodou-watch.cmd（持续）或 xiaodou-check.cmd（单次）",
                         "local":  "已就位",
                         "storage":  "resident"
+                    },
+                    {
+                        "name":  "RuiC-dsh-purge",
+                        "dir":  "RuiC-dsh-purge",
+                        "upstream":  "HRuiCcc/RuiC-dsh-purge",
+                        "fork":  null,
+                        "commit":  "",
+                        "type":  "plugin",
+                        "desc":  "DSH 本机维护插件：预检 → 快照 → 原子写入 → 冲突检测回滚",
+                        "run":  "按需使用 scripts/fetch-project.ps1 -Name RuiC-dsh-purge 拉取",
+                        "cat":  "AI",
+                        "local":  "按需拉取",
+                        "storage":  "on-demand"
+                    },
+                    {
+                        "name":  "dsh-ops",
+                        "dir":  "dsh-ops",
+                        "upstream":  "T-Auto/dsh-ops",
+                        "fork":  null,
+                        "commit":  "",
+                        "type":  "plugin",
+                        "desc":  "DSH 底层操作工具插件，减少 Token 消耗与任务耗时",
+                        "run":  "按需使用 scripts/fetch-project.ps1 -Name dsh-ops 拉取",
+                        "cat":  "AI",
+                        "local":  "按需拉取",
+                        "storage":  "on-demand"
+                    },
+                    {
+                        "name":  "Dream-Moments-Dify",
+                        "dir":  "Dream-Moments-Dify",
+                        "upstream":  "yishuizhe/Dream-Moments-Dify",
+                        "fork":  null,
+                        "commit":  "",
+                        "type":  "python",
+                        "desc":  "基于 KouriChat 的 Dify 集成情感陪伴机器人，支持微信",
+                        "run":  "按需使用 scripts/fetch-project.ps1 -Name Dream-Moments-Dify 拉取",
+                        "cat":  "AI",
+                        "local":  "按需拉取",
+                        "storage":  "on-demand"
+                    },
+                    {
+                        "name":  "NESTstack",
+                        "dir":  "NESTstack",
+                        "upstream":  "cindiekinzz-coder/NESTstack",
+                        "fork":  null,
+                        "commit":  "",
+                        "type":  "node",
+                        "desc":  "Cloudflare Workers + D1 + Vectorize 构建的 AI 伴侣记忆与情感栈",
+                        "run":  "按需使用 scripts/fetch-project.ps1 -Name NESTstack 拉取",
+                        "cat":  "AI",
+                        "local":  "按需拉取",
+                        "storage":  "on-demand"
+                    },
+                    {
+                        "name":  "dive-into-llms",
+                        "dir":  "dive-into-llms",
+                        "upstream":  "Lordog/dive-into-llms",
+                        "fork":  null,
+                        "commit":  "",
+                        "type":  "docs",
+                        "desc":  "《动手学大模型 Dive into LLMs》系列编程实践教程",
+                        "run":  "按需使用 scripts/fetch-project.ps1 -Name dive-into-llms 拉取",
+                        "cat":  "资源",
+                        "local":  "按需拉取",
+                        "storage":  "on-demand"
                     }
                 ]
 }
