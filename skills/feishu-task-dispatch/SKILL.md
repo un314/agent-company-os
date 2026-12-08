@@ -1,6 +1,6 @@
 ---
 name: feishu-task-dispatch
-description: "飞书指挥群双路由规则（线路 B）：收到白名单用户的「任务：…」消息时自动调用 start_antigravity_task.ps1 上行派单；收到口语化手开关指令（如「把腾讯关了」「开启 WorkBuddy」「看看开了哪些手」）时自动调用 hand_switch.py 代点开关并推送飞书确认卡片，严禁让用户手敲命令。"
+description: "飞书指挥群双路由规则（线路 B）：收到白名单用户的「任务：…」消息时自动调用 start_antigravity_task.ps1 上行派单；收到口语化开关指令（如「把腾讯关了」「开启 WorkBuddy」「把主脑换成 Claude」「暂停飞书推送」「看看现在开了哪些大脑和手」）时自动调用 hand_switch.py 代点 brains/hands/channels 三池开关并推送飞书确认卡片，严禁让用户手敲命令。"
 ---
 
 # 飞书接单与口语化手开关（线路 B）
@@ -29,11 +29,13 @@ powershell -ExecutionPolicy Bypass -File "D:\智能体公司\08_机房\工具\v0
 
 ---
 
-## 分支二：口语化一键手开关（自动代点，严禁让用户自己敲命令）
-当白名单用户发出类似「把腾讯关了」「开启 WorkBuddy」「关掉 DSH」「打开 Grok」「看看开了哪些手」等自然语言控制指令时，**你必须立刻在本机执行对应命令**，绝不允许只回复一段命令让用户自己去运行：
+## 分支二：口语化一键开关（自动代点，严禁让用户自己敲命令）
+当白名单用户发出类似「把腾讯关了」「开启 WorkBuddy」「把主脑换成 Claude」「开启 ChatGPT 和 Claude 多脑模式」「暂停飞书推送」「看看现在开了哪些大脑、手和渠道」等自然语言控制指令时，**你必须立刻在本机执行对应命令**，绝不允许只回复一段命令让用户自己去运行：
 
-### 1. 口语别名 → `hand_id` 映射表
-- `腾讯` / `workbuddy` / `微信手` / `企微` → `workbuddy`
+### 1. 口语别名 → 池 / ID 映射表
+
+**执行手池 `hands`**
+- `腾讯` / `workbuddy` / `微信手` / `企微办公` → `workbuddy`
 - `字节` / `trae` / `豆包` / `飞书手` → `trae`
 - `dsh` / `运营台` / `harness` / `lens` → `dsh`
 - `ollama` / `本地模型` → `ollama`
@@ -42,20 +44,47 @@ powershell -ExecutionPolicy Bypass -File "D:\智能体公司\08_机房\工具\v0
 - `grok` / `grok免费版` → `grok_free`
 - `deepseek` / `deepseek直连` → `deepseek_api`
 - `claude` / `claude自动` → `claude_auto`
-- `主脑` / `反重力` → `antigravity_brain`（常驻锁定，不可关闭）
+
+**主大脑池 `brains`**
+- `谷歌主脑` / `gemini` / `反重力` / `主脑` → `google_gemini`（旧 ID `antigravity_brain` 会自动映射到这里）
+- `claude主脑` / `Claude 大脑` → `claude_brain`
+- `chatgpt` / `codex` / `openai主脑` → `openai_codex`
+- `deepseek主脑` / `r1` → `deepseek_r1`
+- `grok主脑` / `外脑` → `grok_brain`
+
+**渠道池 `channels`**
+- `飞书` / `飞书推送` → `feishu`
+- `本地交换区` / `交换区` → `local_exchange`
+- `github` / `任务箱` → `github_mailbox`
+- `企微通道` / `企业微信通道` → `wechat_work`
+- `clawchat` / `openclaw` → `clawchat`
+- `slack` / `discord` → `slack_discord`
 
 ### 2. 自动执行动作
-- **查询状态**（「看看开了哪些手」「手开关状态」）：
+- **查询状态**（「看看开了哪些手」「现在主脑是什么模式」「三池状态」）：
   ```powershell
   py "D:\智能体公司\08_机房\工具\v0.3\hand_switch.py" status
   ```
-  在群里简明回复当前已开启与已关闭的手清单。
-- **开启 / 关闭某只手**（「把腾讯关了」「开启腾讯」「关掉 DSH」等）：
+  在群里简明回复：当前主脑模式（`single` / `dual_review` / `council`）、主脑、已开启大脑、已开启手与渠道。
+- **开启 / 关闭普通手或渠道**：
   ```powershell
-  py "D:\智能体公司\08_机房\工具\v0.3\hand_switch.py" <enable|disable> <hand_id>
-  py "D:\智能体公司\08_机房\工具\v0.3\feishu_notify.py" --event delivered --task-id "SWITCH-<hand_id>" --title "手开关已执行：<hand_id>" --risk L1 --status "<enabled|disabled>" --summary "已按指令自动切换 <hand_id> 开关并更新总看板"
+  py "D:\智能体公司\08_机房\工具\v0.3\hand_switch.py" <enable|disable> <id> [--pool hands|channels]
+  py "D:\智能体公司\08_机房\工具\v0.3\feishu_notify.py" --event delivered --task-id "SWITCH-<id>" --title "开关已执行：<id>" --risk L1 --status "<enabled|disabled>" --summary "已按指令自动切换 <id> 开关并更新三池看板"
   ```
-  若脚本返回退出码 `2`（如尝试关闭锁定的 `antigravity_brain`），直接回复说明主大脑常驻锁定不可关闭。
+- **换脑 / 开多脑**（「把主脑换成 Claude」「开启 ChatGPT 和 Claude 多脑」）：
+  ```powershell
+  py "D:\智能体公司\08_机房\工具\v0.3\hand_switch.py" enable claude_brain
+  py "D:\智能体公司\08_机房\工具\v0.3\hand_switch.py" set-primary claude_brain
+  py "D:\智能体公司\08_机房\工具\v0.3\hand_switch.py" disable google_gemini
+  ```
+  换脑必须先开后关；直接关闭/删除最后一个开启的大脑会返回退出码 `2`，此时先开启替代脑（`claude_brain` / `openai_codex` 等）再重试。
+- **新增 / 移除成员**（「新增一个本地 DeepSeek 大脑」「加一个剪映手」）：
+  ```powershell
+  py "D:\智能体公司\08_机房\工具\v0.3\hand_switch.py" add --pool brains --id qwen_max --label "Qwen 本地主脑" --enabled
+  py "D:\智能体公司\08_机房\工具\v0.3\hand_switch.py" add --pool hands --id jianying --label "剪映手" --enabled
+  py "D:\智能体公司\08_机房\工具\v0.3\hand_switch.py" remove --pool hands --id jianying
+  ```
+- 退出码 `2` 表示被安全红线拦截（例如关闭最后一个开启的大脑）；直接回复明确原因，不要绕开。
 
 ---
 
