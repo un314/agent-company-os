@@ -16,15 +16,16 @@
 
 ---
 
-## 2. 唯一事实源边界（Source-of-Truth Boundary）
+## 2. 唯一事实源边界（Source-of-Truth Boundary：文档跟项目走，记忆跟人走）
 
-为避免双写冲突与状态漂移，两个系统的数据所有权严格切分：
+为避免双写冲突与状态漂移，两个系统的数据所有权按「**文档跟项目走，记忆跟人走**」原则严格切分：
 
 | 数据域 | 唯一事实源（Owner） | 存储位置 / 载体 | 职责边界 |
 | :--- | :--- | :--- | :--- |
+| **项目文档与工程交接产物** | **对应工作区项目文件夹** | 各项目目录（需求 / 架构 / 代码 / 项目进度文档） | 所有面向项目的正式文档与成果跟项目走、跟 Git 走 |
 | **任务工单与全量台账** | `plugin-vault` | `05_工单/` + `_同步/tasks_v03.json` | 工单生命周期（创建、派发、验收门禁、完成归档）、三池硬开关拦截、飞书卡片回执 |
-| **会话断点续接快照** | `relationship-memory` | SQLite `handoffs` 表 | **仅存当前活跃会话的恢复快照**（`goal` / `nextStep` / `decisions` / `touchedFiles` / `openIssues`），每次写入自动关闭上一条 open handoff，**绝不替代工单台账** |
-| **工作事实记忆（可替代）** | `relationship-memory` | SQLite `work_memories`（FTS5） | 跨会话需要记住的关键结论、偏好、踩坑教训（支持 `active / superseded` 时序替代链） |
+| **轻量会话断点路标** | `relationship-memory` | SQLite `handoffs` 表 | **仅存极轻量的会话恢复路标**（指向当前项目目录与下一步），每次写入自动关闭上一条 open handoff，**绝不替代项目文件夹文档与工单台账** |
+| **智能体个人经验与交互记忆** | `relationship-memory` | SQLite `work_memories`（FTS5） | 智能体在相处与协作中沉淀下来的个人复盘感悟、老板偏好、踩坑记忆（支持 `active / superseded` 时序替代链） |
 | **情感状态、画像与关系账本** | `relationship-memory` | SQLite `asm_state` / `impressions` / `relation` / `events` | 只吸收真实自然互动中的语义线索，与高频工程日志隔离 |
 
 ```mermaid
