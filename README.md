@@ -68,6 +68,7 @@ flowchart TD
 * **[un314/relationship-memory](https://github.com/un314/relationship-memory)** — 基于 Node.js 24 内置 SQLite、零第三方依赖的情感记忆与关系状态系统，融合认知心理学、记忆神经科学与脉冲神经元骨架（详见其 [SCIENTIFIC_FOUNDATIONS.md](https://github.com/un314/relationship-memory/blob/main/SCIENTIFIC_FOUNDATIONS.md)），内置多主体隔离、FTS5 工作记忆、跨对话交接与 MCP 服务。
 * **分仓与联动原则**：任何自然的对话、提问或协作都会推动关系演化，系统**明确反对游戏化“刷好感度条”或固定刷分渠道**；架构上刻意将工作流编排与情感记忆拆分为两个独立仓库，避免高频工程日志直接写入多因子情感模型导致**过拟合与噪音失真**。
 * **桥接协议**：工作流工单（`05_工单`）与记忆交接（`handoffs`）的唯一事实源边界，以及 3 个标准 MCP 挂接点详见 **[docs/MEMORY_BRIDGE.md](docs/MEMORY_BRIDGE.md)**。
+* **外部精华与出处记录**：从开源项目与社区实战吸收的过夜看门狗防活锁、多脑对抗终审与 `KILL` 熔断、无障碍树桌面操控（`agent-desktop`）、安卓真机操控（`artemis`）及去 AI 味提示词规范详见 **[docs/ABSORBED_PATTERNS.md](docs/ABSORBED_PATTERNS.md)**。
 
 ---
 
@@ -77,7 +78,7 @@ flowchart TD
 
 | 路径 | 类型 | 说明 |
 | :--- | :--- | :--- |
-| `manifest.json` | 索引数据 | 收录 79 个开源项目的结构化清单（上游仓库、类型、分类、本地存放策略与运行方式） |
+| `manifest.json` | 索引数据 | 收录 89 个开源项目的结构化清单（上游仓库、类型、分类、本地存放策略与运行方式） |
 | `PROJECTS.md` | 总索引页 | 全部已收录项目的可读目录，链接至上游仓库与说明页 |
 | `projects/<name>/README.md` | 项目档案 | 各收录项目的独立档案（用途、拉取命令与注意事项） |
 | `categories/` | 分类索引 | 按领域划分：`ai.md`（AI 框架与智能体）、`resources.md`（工具资源）、`life-tech.md`（生活与科技）、`browsers.md`（浏览器引擎） |
