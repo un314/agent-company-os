@@ -62,6 +62,10 @@ flowchart TD
   * `company_doctor.ps1`: Runs a 6-point environment health check in ~0.4s (config baseline, proxy/client/Ollama liveness, three-pool summary, pending inbox queue, and Git/plugin mirror hash consistency).
   * `watch_inbox.ps1` + hidden Windows Scheduled Task: Exits silently on empty queues with zero model token usage; deduplicates new tickets and pushes Feishu alerts when work arrives.
 * **Feishu Bidirectional Loop (`channels`)**: Outbound interactive cards signed with HMAC-SHA256 for Feishu group custom bots; inbound allowlist-verified task dispatch, three-pool switching, and health checks.
+* **v0.4.3 Transparent Closed-Loop Bus & Bidirectional Bridge** (see **[docs/CLOSED_LOOP_ARCHITECTURE.md](docs/CLOSED_LOOP_ARCHITECTURE.md)** for the zero-black-box audit spec):
+  * `closed_loop_bus.py` + `closed_loop_sweep.ps1` / `安装闭环总线任务.ps1`: Deterministic dispatch gates (`hand_switch` + `--pkg` file check + forced `accepted` ACK) and a 2-minute hidden sweep tracking exchange receipts (`bus_seen.json` idempotency), review tickets, `delivered` cards, and 20-minute SLA stall alerts (60m cooldown) with zero AI tokens.
+  * `feishu_bridge.py` + `feishu_bridge_ctl.ps1`: Long-connection bidirectional Feishu bridge (`im.message.receive_v1`) with strict `allowed_feishu_open_ids` enforcement, immediate slow-route ACK, 4-route dispatch (`ping` / `Task` / `Quant` / `Doctor` / Chat), and automatic local Ollama fallback.
+  * `deepseek_worker.py`: Pure-stdlib DeepSeek `/chat/completions` worker gated by `hands.deepseek_api.enabled` with automatic secret redaction and `--dry-run`.
 * **Search-to-Codification Loop**: `github_scout.py` (4-source search) and `codify_to_vault.py` (with regex guards for secrets and webhooks) turn workflows passing the Rule-of-Three reuse gate into parameterized scripts and `SKILL.md` packages.
 * **Cross-Machine Portability & Clean-Room Verification**: Zero hardcoded usernames or drive letters; verified via clean-room testing in an empty directory (Test 13)—clone anywhere, initialize, and select your primary brain.
 
@@ -98,6 +102,9 @@ flowchart TD
 | `hand_switch.py` / `切换手开关.ps1` | Python stdlib | Manages CRUD across `brains` / `hands` / `channels`, primary-brain swaps, collaboration mode switching, dispatch gating, and dashboard rendering |
 | `task_ledger.py` | Python stdlib | Single-source-of-truth task ledger (`_同步/tasks_v03.json`), blocks disabled hands, and renders the task board |
 | `feishu_notify.py` | Python stdlib | Feishu interactive card notifier supporting intake / approval / delivery / summary events, HMAC-SHA256 signing, and `--dry-run` |
+| `closed_loop_bus.py` / `closed_loop_sweep.ps1` / `安装闭环总线任务.ps1` | Python stdlib + PS 5.1 | v0.4.3 deterministic closed-loop bus: gated dispatch (`accepted` ACK), 2-min hidden sweep for receipts (`delivered` card + review ticket), and 20-min SLA stall alerts |
+| `feishu_bridge.py` / `feishu_bridge_ctl.ps1` | Python stdlib + `lark-cli` | v0.4.3 bidirectional Feishu WebSocket bridge: allowlist enforcement, immediate ACK, 4-route dispatch, DeepSeek chat with Ollama fallback, and start/stop/status wrapper |
+| `deepseek_worker.py` | Python stdlib | v0.4.3 DeepSeek direct API worker gated by `hands.deepseek_api.enabled` with secret redaction and `--dry-run` |
 | `start_antigravity_task.ps1` | PowerShell 5.1 | Feishu inbound intake: allowlist check → proxy/client probe → ticket creation → direct dispatch or pending queue → card reply |
 | `company_doctor.ps1` | PowerShell 5.1 | Local environment doctor: checks config baseline, process liveness, three-pool state, queue backlog, and mirror hashes; supports `-FixMirror` and `-Full` |
 | `watch_inbox.ps1` / `安装待接单巡检任务.ps1` | PowerShell 5.1 | Silent background inbox patrol with deduplicated alerts and Windows hidden Scheduled Task registration/removal |

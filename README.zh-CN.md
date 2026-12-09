@@ -62,6 +62,10 @@ flowchart TD
   * `company_doctor.ps1`：约 0.4 秒完成 6 项环境体检（配置基线、代理 / 客户端 / Ollama 在线状态、三池摘要、待接单队列、Git 与插件镜像哈希一致性）。
   * `watch_inbox.ps1` + Windows 隐藏计划任务：空队列静默退出且不消耗模型额度；发现新工单时自动去重并推送飞书提醒。
 * **飞书上下行闭环（`channels`）**：下行支持飞书群自定义机器人 HMAC-SHA256 加签交互卡片推送；上行支持白名单校验的任务派单、三池开关切换与状态体检。
+* **v0.4.3 零黑盒闭环总线与飞书双向桥**（完整触发/输入输出/日志/兜底矩阵见 **[docs/CLOSED_LOOP_ARCHITECTURE.md](docs/CLOSED_LOOP_ARCHITECTURE.md)**）：
+  * `closed_loop_bus.py` + `closed_loop_sweep.ps1` / `安装闭环总线任务.ps1`：确定性派单门禁（校验禁用手与 `--pkg` 文件存在后强制发送 `accepted` 回执），并通过每 2 分钟无弹窗隐藏巡检扫描交换区回执（`bus_seen.json` 幂等去重）、自动转 `review` 落单推交付卡及 20 分钟超时告警（60 分钟冷却），全程 0 AI 算力。
+  * `feishu_bridge.py` + `feishu_bridge_ctl.ps1`：基于 `lark-cli` 长连接（`im.message.receive_v1`）的手机飞书双向桥，强制白名单门禁、长耗时路由即时 ACK、四路由分流（`ping` / 任务 / 量化 / 体检 / 问答），并在 DeepSeek 不可用时自动降级本机 Ollama。
+  * `deepseek_worker.py`：纯标准库 DeepSeek `/chat/completions` 直连执行手，受 `hands.deepseek_api.enabled` 门禁控制，内置密钥脱敏与 `--dry-run` 预检。
 * **检索—沉淀闭环**：内置 `github_scout.py`（四源检索）与 `codify_to_vault.py`（含密钥 / Webhook 正则拦截），将通过三次复用门槛的流程固化为参数化脚本与 `SKILL.md`。
 * **跨机可移植与洁净室校验**：无硬编码用户名或盘符，已通过陌生空目录洁净室测试（Test 13），克隆至任意目录即可初始化并指定主脑。
 
@@ -98,6 +102,9 @@ flowchart TD
 | `hand_switch.py` / `切换手开关.ps1` | Python 标准库 | 管理 `brains` / `hands` / `channels` 三池增删改查、主脑替换、协作模式切换、派单门禁与看板渲染 |
 | `task_ledger.py` | Python 标准库 | 唯一事实源任务账本（读写 `_同步/tasks_v03.json`），拦截已禁用执行手并自动渲染任务看板 |
 | `feishu_notify.py` | Python 标准库 | 飞书交互卡片推送器，支持接单 / 审批 / 交付 / 汇总 4 类事件、HMAC-SHA256 加签与 `--dry-run` 演练 |
+| `closed_loop_bus.py` / `closed_loop_sweep.ps1` / `安装闭环总线任务.ps1` | Python 标准库 + PS 5.1 | v0.4.3 确定性闭环总线：派单门禁与强制接单 ACK、每 2 分钟无弹窗回执扫描（落单待验收 + 推交付卡）与 20 分钟 SLA 超时告警 |
+| `feishu_bridge.py` / `feishu_bridge_ctl.ps1` | Python 标准库 + `lark-cli` | v0.4.3 飞书双向遥控桥：强制白名单、长耗时即时 ACK、四路由分流、DeepSeek 问答与本机 Ollama 兜底，含后台启停封装 |
+| `deepseek_worker.py` | Python 标准库 | v0.4.3 DeepSeek 直连 API 执行手，受 `hands.deepseek_api.enabled` 门禁控制，内置密钥脱敏与 `--dry-run` |
 | `start_antigravity_task.ps1` | PowerShell 5.1 | 飞书上行接单：白名单校验 → 检查代理与客户端 → 建单记账 → 直连或写入待接单队列 → 回发卡片 |
 | `company_doctor.ps1` | PowerShell 5.1 | 本地环境体检：校验配置基线、进程在线、三池状态、队列积压与镜像哈希；支持 `-FixMirror` 与 `-Full` |
 | `watch_inbox.ps1` / `安装待接单巡检任务.ps1` | PowerShell 5.1 | 后台静默巡检待接单目录，去重提醒并支持注册 / 卸载 Windows 隐藏计划任务 |

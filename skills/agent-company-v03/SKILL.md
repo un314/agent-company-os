@@ -36,6 +36,10 @@ py "08_机房\工具\v0.3\hand_switch.py" status
 | `切换手开关.ps1` | PowerShell 一键开关包装（`-On` / `-Off` / `-Toggle` / `-Check` / `-Json` / `-Pool` / `-SetPrimary` / `-SetMode`） |
 | `一键初始化公司.ps1` | PowerShell 薄封装，调用 `py init_company.py` |
 | `feishu_notify.py` | 零依赖发送飞书交互卡片（`accepted` / `approval` / `delivered` / `digest`、HMAC-SHA256 加签、`--dry-run`） |
+| `closed_loop_bus.py` | v0.4.3 确定性闭环派单与回执总线：`dispatch`（校验手开关与 `--pkg` 后落账并强制发 `accepted` ACK）与 `sweep`（`bus_seen.json` 幂等扫回执、生成 `REVIEW-*.md`、推 `delivered` 卡、20m SLA 超时告警），零黑盒规范见仓库 `docs/CLOSED_LOOP_ARCHITECTURE.md` |
+| `closed_loop_sweep.ps1` / `安装闭环总线任务.ps1` / `run_hidden.vbs` | PowerShell 5.1 闭环巡检封装与 Windows 每 2 分钟无弹窗隐藏计划任务安装/状态查询/卸载（首次安装自动 `--init-baseline`） |
+| `feishu_bridge.py` / `feishu_bridge_ctl.ps1` | v0.4.3 手机飞书双向遥控桥：复用 `lark-cli` 长连接，强制 `allowed_feishu_open_ids` 白名单、即时 ACK、四路由（`ping` / 任务 / 量化 / 体检 / DeepSeek->Ollama 兜底）及 `pythonw` 后台启停控制 |
+| `deepseek_worker.py` | v0.4.3 纯标准库 DeepSeek 直连执行手：读取 `DEEPSEEK_API_KEY` 或 `deepseek.*` 配置，受 `hands.deepseek_api.enabled` 门禁约束，内置密钥脱敏与 `--dry-run` |
 | `start_antigravity_task.ps1` | 上行接单：校验白名单、检查/拉起 Clash Verge 与 Antigravity、登记账本、落盘兜底队列并回执飞书 |
 | `ollama_compress.py` | 调用本地 Ollama（默认 `qwen2.5:3b`）预压缩长日志，支持 `--check` |
 | `github_scout.py` | 开工前四源检索（vault manifest、vault skills、本地 v0.3、实时 `gh search repos`） |
@@ -96,6 +100,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$V03\run_self_test.ps1"
 powershell -NoProfile -ExecutionPolicy Bypass -File "$V03\company_doctor.ps1"
 powershell -NoProfile -ExecutionPolicy Bypass -File "$V03\company_doctor.ps1" -Json -Full
 powershell -NoProfile -ExecutionPolicy Bypass -File "$V03\watch_inbox.ps1" -DryRun
+
+# 9. v0.4.3 闭环总线与飞书双向桥自检（架构详情见 ../../docs/CLOSED_LOOP_ARCHITECTURE.md）
+py "$V03\closed_loop_bus.py" --self-test
+py "$V03\closed_loop_bus.py" sweep --dry-run --json
+py "$V03\feishu_bridge.py" --self-test
+py "$V03\deepseek_worker.py" --prompt "health check" --dry-run --json
+powershell -NoProfile -ExecutionPolicy Bypass -File "$V03\安装闭环总线任务.ps1" -Status
 ```
 
 ## 四、可移植性约定（v0.4.2）
