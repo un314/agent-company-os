@@ -15,7 +15,8 @@ $ScoutScript = Join-Path $ToolDir "github_scout.py"
 $CodifyScript = Join-Path $ToolDir "codify_to_vault.py"
 $HandSwitchScript = Join-Path $ToolDir "hand_switch.py"
 $InitScript = Join-Path $ToolDir "init_company.py"
-$WatchInboxScript = Join-Path $ToolDir "watch_inbox.ps1"
+$CompanyScript = Join-Path $ToolDir "company.py"
+$ClosedLoopBusScript = Join-Path $ToolDir "closed_loop_bus.py"
 $DoctorScript = Join-Path $ToolDir "company_doctor.ps1"
 $ProdLedgerPath = Join-Path $CompanyRoot "_同步\tasks_v03.json"
 $ProdBoardPath = Join-Path $CompanyRoot "04_工作面\v0.3_任务总看板.md"
@@ -363,44 +364,23 @@ try {
     Add-TestResult -Name "10. paths_util.py Portable Paths & No Hardcoded User" -Passed $false -Detail $_.Exception.Message
 }
 
-# Test 11: watch_inbox.ps1 empty-queue silent exit + dry-run recognition (never touches production queue)
-$tmpInboxDir = $null
+# Test 11: company.py map + closed_loop_bus.py --self-test
 try {
-    $guid11 = [Guid]::NewGuid().ToString("N")
-    $tmpInboxDir = Join-Path $env:TEMP "inbox_selftest_$guid11"
-    New-Item -ItemType Directory -Path $tmpInboxDir -Force | Out-Null
+    $mapOut = @(& py $CompanyScript map --query feishu --json 2>&1)
+    $mapExit = $LASTEXITCODE
+    $mapObj = ($mapOut -join "`n") | ConvertFrom-Json
+    $mapNames = @($mapObj.modules | ForEach-Object { $_.name })
+    $mapOk = ($mapExit -eq 0) -and ($mapObj.matched -ge 2) -and ($mapNames -contains "feishu_bridge.py") -and ($mapNames -contains "feishu_notify.py")
 
-    $prodQueueBefore = @(Get-ChildItem -Path $QueueDir -Filter "TASK-*.md" -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
-    $prodStatePath = Join-Path $CompanyRoot "_同步\inbox_notified.json"
-    $prodStateBefore = if (Test-Path -LiteralPath $prodStatePath) { (Get-FileHash -LiteralPath $prodStatePath -Algorithm SHA256).Hash } else { "" }
+    $busOut = @(& py $ClosedLoopBusScript --self-test 2>&1)
+    $busExit = $LASTEXITCODE
+    $busText = ($busOut -join "`n")
+    $busOk = ($busExit -eq 0) -and $busText.Contains("RESULT: PASS")
 
-    $sw11 = [System.Diagnostics.Stopwatch]::StartNew()
-    $emptyOut = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $WatchInboxScript -QueueDir $tmpInboxDir 2>&1)
-    $emptyExit = $LASTEXITCODE
-    $sw11.Stop()
-    $silent = (($emptyOut -join "").Trim().Length -eq 0)
-
-    $ticketName = "TASK-SELFTEST-01.md"
-    $ticketPath = Join-Path $tmpInboxDir $ticketName
-    [System.IO.File]::WriteAllText($ticketPath, "# 自检临时工单`n", (New-Object System.Text.UTF8Encoding($false)))
-    $dryOut = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $WatchInboxScript -QueueDir $tmpInboxDir -DryRun 2>&1)
-    $dryExit = $LASTEXITCODE
-    $dryText = ($dryOut -join "`n")
-    $recognized = $dryText.Contains($ticketName)
-    $tempStateCreated = Test-Path -LiteralPath (Join-Path $tmpInboxDir ".inbox_notified.json")
-
-    $prodQueueAfter = @(Get-ChildItem -Path $QueueDir -Filter "TASK-*.md" -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
-    $prodStateAfter = if (Test-Path -LiteralPath $prodStatePath) { (Get-FileHash -LiteralPath $prodStatePath -Algorithm SHA256).Hash } else { "" }
-    $prodUntouched = ((@($prodQueueBefore) -join "|") -eq (@($prodQueueAfter) -join "|")) -and ($prodStateBefore -eq $prodStateAfter)
-
-    $t11Ok = ($emptyExit -eq 0) -and $silent -and ($sw11.ElapsedMilliseconds -lt 5000) -and ($dryExit -eq 0) -and $recognized -and (-not $tempStateCreated) -and $prodUntouched
-    Add-TestResult -Name "11. watch_inbox.ps1 Empty-Silent & Dry-Run" -Passed $t11Ok -Detail "empty_exit=$emptyExit, silent=$silent, elapsed_ms=$($sw11.ElapsedMilliseconds), dry_exit=$dryExit, recognized=$recognized, temp_state=$tempStateCreated, prod_untouched=$prodUntouched"
+    $t11Ok = $mapOk -and $busOk
+    Add-TestResult -Name "11. company.py Map & closed_loop_bus.py Self-Test" -Passed $t11Ok -Detail "map_exit=$mapExit(matched=$($mapObj.matched)), bus_exit=$busExit"
 } catch {
-    Add-TestResult -Name "11. watch_inbox.ps1 Empty-Silent & Dry-Run" -Passed $false -Detail $_.Exception.Message
-} finally {
-    if ($tmpInboxDir -and (Test-Path -LiteralPath $tmpInboxDir)) {
-        Remove-Item -LiteralPath $tmpInboxDir -Recurse -Force -ErrorAction SilentlyContinue
-    }
+    Add-TestResult -Name "11. company.py Map & closed_loop_bus.py Self-Test" -Passed $false -Detail $_.Exception.Message
 }
 
 # Test 12: company_doctor.ps1 -Json exit 0 and zero real secret leakage
@@ -437,7 +417,7 @@ try {
     New-Item -ItemType Directory -Path $strangerCfgDir -Force | Out-Null
 
     # Only copy the portable toolkit + template into the blank stranger machine.
-    Get-ChildItem -LiteralPath $ToolDir -File | Where-Object { $_.Extension -eq ".py" -or $_.Extension -eq ".ps1" } |
+    Get-ChildItem -LiteralPath $ToolDir -File | Where-Object { $_.Extension -in @(".py", ".ps1", ".vbs") } |
         ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $strangerTool $_.Name) -Force }
     Copy-Item -LiteralPath $TemplateConfigPath -Destination (Join-Path $strangerCfgDir "company_config.template.json") -Force
 

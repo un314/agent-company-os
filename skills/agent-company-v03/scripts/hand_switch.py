@@ -219,7 +219,7 @@ def render_board(config: dict[str, Any], config_path: Path, board_path: Path) ->
     disabled_ids = [hid for hid, m in hands.items() if not m.get("enabled")]
     ts = now_iso()
     hand_script = TOOL_DIR / "hand_switch.py"
-    wrapper_script = TOOL_DIR / "切换手开关.ps1"
+    company_script = TOOL_DIR / "company.py"
 
     lines: list[str] = [
         "# v0.4 当前手开关状态看板（自动渲染，请勿手工修改）",
@@ -266,7 +266,7 @@ def render_board(config: dict[str, Any], config_path: Path, board_path: Path) ->
             "```powershell",
             "# 查看当前全部手状态",
             f"py {hand_script} status",
-            f"powershell -ExecutionPolicy Bypass -File {wrapper_script}",
+            f"py {company_script} switch status",
             "",
         ]
     )
@@ -274,10 +274,8 @@ def render_board(config: dict[str, Any], config_path: Path, board_path: Path) ->
     for hid, meta in hands.items():
         if meta.get("enabled"):
             lines.append(f"py {hand_script} disable {hid}   # 关闭 {meta.get('label', hid)}")
-            lines.append(f"powershell -ExecutionPolicy Bypass -File {wrapper_script} -Off {hid}")
         else:
             lines.append(f"py {hand_script} enable {hid}    # 开启 {meta.get('label', hid)}")
-            lines.append(f"powershell -ExecutionPolicy Bypass -File {wrapper_script} -On {hid}")
 
     lines.append("```")
     lines.append("")

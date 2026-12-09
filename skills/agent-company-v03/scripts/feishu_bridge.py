@@ -661,21 +661,119 @@ def consume_loop(cfg: dict[str, Any], *, dry_run: bool) -> int:
 # --------------------------------------------------------------------------- #
 # 子命令
 # --------------------------------------------------------------------------- #
-def cmd_status() -> int:
+def _read_heartbeat() -> dict[str, Any] | None:
+    if not HEARTBEAT_PATH.exists():
+        return None
+    try:
+        data = json.loads(HEARTBEAT_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def cmd_status(*, as_json: bool = False) -> int:
     pid = read_pid()
     alive = pid_alive(pid)
+    hb = _read_heartbeat()
+    if as_json:
+        payload = {
+            "running": alive,
+            "pid": pid,
+            "pid_path": str(PID_PATH),
+            "heartbeat_path": str(HEARTBEAT_PATH),
+            "log_path": str(LOG_PATH),
+            "heartbeat": hb,
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0 if alive else 1
+
     print(f"running={alive} pid={pid} log={LOG_PATH}")
-    if HEARTBEAT_PATH.exists():
-        try:
-            hb = json.loads(HEARTBEAT_PATH.read_text(encoding="utf-8"))
-            print(
-                f"heartbeat: started={hb.get('started_at')} updated={hb.get('updated_at')} "
-                f"events={hb.get('events_total')} last_event={hb.get('last_event_at')} "
-                f"last_error={hb.get('last_error')}"
-            )
-        except json.JSONDecodeError:
-            pass
+    if hb:
+        print(
+            f"heartbeat: started={hb.get('started_at')} updated={hb.get('updated_at')} "
+            f"events={hb.get('events_total')} last_event={hb.get('last_event_at')} "
+            f"last_error={hb.get('last_error')}"
+        )
     return 0 if alive else 1
+
+
+def _resolve_pythonw() -> Path | None:
+    exe = Path(sys.executable)
+    candidate = exe.with_name("pythonw.exe")
+    if candidate.exists():
+        return candidate
+    return None
+
+
+def cmd_start(*, dry_run: bool = False) -> int:
+    pid = read_pid()
+    if pid and pid_alive(pid):
+        print(f"[OK] 飞书桥已在运行 (pid={pid})")
+        return cmd_status()
+
+    bridge_path = Path(__file__).resolve()
+    extra_args = ["--dry-run"] if dry_run else []
+
+    if os.name == "nt":
+        pythonw = _resolve_pythonw()
+        vbs_path = TOOL_DIR / "run_hidden.vbs"
+        detached_flags = CREATE_NO_WINDOW | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+        if pythonw is not None:
+            subprocess.Popen(
+                [str(pythonw), str(bridge_path), *extra_args],
+                cwd=str(TOOL_DIR),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=detached_flags,
+                close_fds=True,
+            )
+        elif vbs_path.exists():
+            subprocess.Popen(
+                ["wscript.exe", "//B", "//Nologo", str(vbs_path), sys.executable, str(bridge_path), *extra_args],
+                cwd=str(TOOL_DIR),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=detached_flags,
+                close_fds=True,
+            )
+        else:
+            subprocess.Popen(
+                [sys.executable, str(bridge_path), *extra_args],
+                cwd=str(TOOL_DIR),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=detached_flags,
+                close_fds=True,
+            )
+    else:
+        subprocess.Popen(
+            [sys.executable, str(bridge_path), *extra_args],
+            cwd=str(TOOL_DIR),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+
+    for _ in range(20):
+        time.sleep(0.5)
+        new_pid = read_pid()
+        if new_pid and pid_alive(new_pid):
+            print("[OK] 飞书桥已启动（后台无窗口）")
+            return cmd_status()
+
+    print(f"[FAIL] 飞书桥启动超时，请查看 {LOG_PATH}", file=sys.stderr)
+    return 1
+
+
+def cmd_restart(*, dry_run: bool = False) -> int:
+    cmd_stop()
+    time.sleep(1.0)
+    return cmd_start(dry_run=dry_run)
 
 
 def cmd_stop() -> int:
@@ -756,29 +854,49 @@ def cmd_simulate(text: str, sender: str, chat_id: str, dry_run: bool) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    shared = argparse.ArgumentParser(add_help=False)
+    shared.add_argument("--dry-run", action="store_true", default=argparse.SUPPRESS, help="只处理不真正回发飞书")
+    shared.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="JSON 格式输出")
+
     parser = argparse.ArgumentParser(description="飞书 <-> 本机 双向桥")
     parser.add_argument("--dry-run", action="store_true", help="只处理不真正回发飞书")
+    parser.add_argument("--json", action="store_true", help="JSON 格式输出（用于 status）")
     parser.add_argument("--status", action="store_true", help="查看运行状态")
     parser.add_argument("--stop", action="store_true", help="停止守护进程")
     parser.add_argument("--self-test", action="store_true", help="只读自检（配置/鉴权/事件预检）")
     parser.add_argument("--simulate", default="", help="模拟一条上行消息文本")
     parser.add_argument("--sender", default="", help="模拟发件人 open_id（默认白名单首个）")
     parser.add_argument("--chat-id", default="", help="模拟回发目标会话")
+
+    sub = parser.add_subparsers(dest="command", required=False)
+    sub.add_parser("start", parents=[shared], help="后台无窗口启动飞书双向桥")
+    sub.add_parser("stop", help="停止飞书双向桥守护进程")
+    sub.add_parser("restart", parents=[shared], help="重启飞书双向桥守护进程")
+    sub.add_parser("status", parents=[shared], help="查看运行状态与心跳 JSON")
+    sub.add_parser("run", parents=[shared], help="前台运行飞书双向桥主循环（默认行为）")
+    sub.add_parser("self-test", help="只读自检（配置/鉴权/事件预检）")
     return parser
 
 
 def main() -> int:
     configure_stdio()
     args = build_parser().parse_args()
+    as_json = bool(getattr(args, "json", False))
+    dry_run = bool(getattr(args, "dry_run", False))
+    cmd = getattr(args, "command", None)
 
-    if args.status:
-        return cmd_status()
-    if args.stop:
+    if args.status or cmd == "status":
+        return cmd_status(as_json=as_json)
+    if args.stop or cmd == "stop":
         return cmd_stop()
-    if args.self_test:
+    if cmd == "start":
+        return cmd_start(dry_run=dry_run)
+    if cmd == "restart":
+        return cmd_restart(dry_run=dry_run)
+    if args.self_test or cmd == "self-test":
         return cmd_self_test()
     if args.simulate:
-        return cmd_simulate(args.simulate, args.sender, args.chat_id, args.dry_run)
+        return cmd_simulate(args.simulate, args.sender, args.chat_id, dry_run)
 
     pid = read_pid()
     if pid and pid != os.getpid() and pid_alive(pid):
@@ -797,9 +915,9 @@ def main() -> int:
     signal.signal(signal.SIGINT, _signal_handler)
     signal.signal(signal.SIGTERM, _signal_handler)
 
-    log(f"[START] feishu_bridge pid={os.getpid()} company={COMPANY_HOME} dry_run={args.dry_run}")
+    log(f"[START] feishu_bridge pid={os.getpid()} company={COMPANY_HOME} dry_run={dry_run}")
     try:
-        return consume_loop(cfg, dry_run=args.dry_run)
+        return consume_loop(cfg, dry_run=dry_run)
     finally:
         if read_pid() == os.getpid():
             try:

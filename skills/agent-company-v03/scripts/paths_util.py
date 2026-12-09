@@ -91,10 +91,10 @@ def resolve_default_config() -> Path:
 
 
 def _detect_plugin_vault_from_location() -> Path | None:
-    """Return the plugin-vault root when this script is running inside one."""
+    """Return the agent-company-os / plugin-vault root when running inside one."""
     parts = TOOL_DIR.parts
     for index in range(len(parts) - 1, -1, -1):
-        if parts[index].lower() == "plugin-vault":
+        if parts[index].lower() in ("agent-company-os", "plugin-vault"):
             return Path(*parts[: index + 1])
     return None
 

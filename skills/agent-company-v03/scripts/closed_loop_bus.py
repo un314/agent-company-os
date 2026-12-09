@@ -36,6 +36,8 @@ DEFAULT_STATE_PATH = COMPANY_HOME / "_同步" / "bus_seen.json"
 TASK_LEDGER_SCRIPT = TOOL_DIR / "task_ledger.py"
 FEISHU_NOTIFY_SCRIPT = TOOL_DIR / "feishu_notify.py"
 HAND_SWITCH_SCRIPT = TOOL_DIR / "hand_switch.py"
+RUN_HIDDEN_VBS = TOOL_DIR / "run_hidden.vbs"
+SCHEDULED_TASK_NAME = "AgentCompany_ClosedLoopBus_v04"
 
 STALL_ALERT_TEXT = "⚠️ 任务超时未回执，请检查目标手是否卡死/报错"
 STALL_COOLDOWN_SECONDS = 3600
@@ -827,6 +829,225 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
     return code
 
 
+def _ps_quote(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _run_ps_command(script: str, timeout: int = 30) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+    )
+
+
+def query_scheduled_task(task_name: str = SCHEDULED_TASK_NAME) -> dict[str, Any]:
+    if os.name != "nt":
+        return {"supported": False, "installed": False, "task_name": task_name, "reason": "Windows only"}
+    ps_script = f"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+$OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+$t = Get-ScheduledTask -TaskName {_ps_quote(task_name)} -ErrorAction SilentlyContinue
+if (-not $t) {{
+    @{{ supported = $true; installed = $false; task_name = {_ps_quote(task_name)} }} | ConvertTo-Json -Compress
+    exit 0
+}}
+$info = Get-ScheduledTaskInfo -TaskName {_ps_quote(task_name)}
+$act = $t.Actions | Select-Object -First 1
+@{{
+    supported   = $true
+    installed   = $true
+    task_name   = $t.TaskName
+    state       = [string]$t.State
+    last_run    = if ($info.LastRunTime -and $info.LastRunTime.Year -gt 1900) {{ $info.LastRunTime.ToString('s') }} else {{ '' }}
+    last_result = [int]$info.LastTaskResult
+    next_run    = if ($info.NextRunTime -and $info.NextRunTime.Year -gt 1900) {{ $info.NextRunTime.ToString('s') }} else {{ '' }}
+    execute     = if ($act) {{ [string]$act.Execute }} else {{ '' }}
+    arguments   = if ($act) {{ [string]$act.Arguments }} else {{ '' }}
+}} | ConvertTo-Json -Compress
+"""
+    res = _run_ps_command(ps_script, timeout=20)
+    if res.returncode != 0:
+        return {
+            "supported": True,
+            "installed": False,
+            "task_name": task_name,
+            "error": (res.stderr or res.stdout).strip(),
+        }
+    try:
+        data = json.loads(res.stdout.strip() or "{}")
+        return data if isinstance(data, dict) else {"supported": True, "installed": False, "task_name": task_name}
+    except json.JSONDecodeError:
+        return {
+            "supported": True,
+            "installed": False,
+            "task_name": task_name,
+            "error": res.stdout.strip(),
+        }
+
+
+def cmd_install_task(args: argparse.Namespace) -> int:
+    task_name = SCHEDULED_TASK_NAME
+    if args.uninstall:
+        current = query_scheduled_task(task_name)
+        if not current.get("installed"):
+            payload = {"action": "uninstall", "task_name": task_name, "installed": False, "dry_run": args.dry_run, "message": f"计划任务 {task_name} 未安装，无需卸载。"}
+            if args.json:
+                print(json.dumps(payload, ensure_ascii=False, indent=2))
+            else:
+                print(f"[INFO] {payload['message']}")
+            return 0
+        if args.dry_run:
+            payload = {"action": "uninstall", "task_name": task_name, "installed": True, "dry_run": True, "would_unregister": True}
+            if args.json:
+                print(json.dumps(payload, ensure_ascii=False, indent=2))
+            else:
+                print(f"[DRY-RUN] 将卸载计划任务：{task_name}")
+            return 0
+        if os.name != "nt":
+            print("ERROR: Windows Scheduled Tasks require Windows.", file=sys.stderr)
+            return 2
+        res = _run_ps_command(f"Unregister-ScheduledTask -TaskName {_ps_quote(task_name)} -Confirm:$false")
+        if res.returncode != 0:
+            print(f"ERROR: 卸载失败: {(res.stderr or res.stdout).strip()}", file=sys.stderr)
+            return 1
+        payload = {"action": "uninstall", "task_name": task_name, "uninstalled": True}
+        if args.json:
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            print(f"[OK] 已卸载计划任务：{task_name}")
+        return 0
+
+    if args.interval_minutes < 1:
+        print("ERROR: --interval-minutes must be >= 1", file=sys.stderr)
+        return 2
+
+    bus_script = Path(__file__).resolve()
+    vbs_path = RUN_HIDDEN_VBS.resolve()
+    if not vbs_path.exists():
+        print(f"ERROR: 未找到 run_hidden.vbs：{vbs_path}", file=sys.stderr)
+        return 1
+
+    wscript_args = f'//B //Nologo "{vbs_path}" py "{bus_script}" sweep'
+    needs_baseline = not args.state.exists()
+
+    if args.dry_run:
+        payload = {
+            "action": "install",
+            "dry_run": True,
+            "task_name": task_name,
+            "interval_minutes": args.interval_minutes,
+            "execute": "wscript.exe",
+            "arguments": wscript_args,
+            "state_path": str(args.state),
+            "would_init_baseline": needs_baseline,
+        }
+        if args.json:
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            print(f"[DRY-RUN] 将安装计划任务：{task_name}（每 {args.interval_minutes} 分钟，零弹窗）")
+            print(f"  Execute   : wscript.exe")
+            print(f"  Arguments : {wscript_args}")
+            print(f"  基线初始化 : {'是（bus_seen.json 尚不存在）' if needs_baseline else '否（已存在）'}")
+        return 0
+
+    if os.name != "nt":
+        print("ERROR: Windows Scheduled Tasks require Windows.", file=sys.stderr)
+        return 2
+
+    baseline_result: dict[str, Any] | None = None
+    if needs_baseline:
+        b_code, baseline_result = run_sweep(
+            exchange_dir=args.exchange_dir,
+            ledger_path=args.ledger,
+            board_path=args.board,
+            config_path=args.config,
+            state_path=args.state,
+            review_dir=args.review_dir,
+            stale_minutes=args.stale_minutes,
+            dry_run=False,
+            init_baseline=True,
+            notify_dry_run=False,
+        )
+        if b_code != 0:
+            print(f"ERROR: 初始化基线失败：{baseline_result.get('errors')}", file=sys.stderr)
+            return b_code
+
+    desc = f"智能体公司闭环回执与超时检测总线（每 {args.interval_minutes} 分钟经 wscript + run_hidden.vbs 静默运行 py closed_loop_bus.py sweep，0 AI 算力）"
+    ps_script = f"""
+$ErrorActionPreference = 'Stop'
+$action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument {_ps_quote(wscript_args)}
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes {int(args.interval_minutes)}) -RepetitionDuration (New-TimeSpan -Days 3650)
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+$principal = New-ScheduledTaskPrincipal -UserId ([System.Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
+Register-ScheduledTask -TaskName {_ps_quote(task_name)} -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description {_ps_quote(desc)} -Force | Out-Null
+"""
+    res = _run_ps_command(ps_script, timeout=30)
+    if res.returncode != 0:
+        print(f"ERROR: 注册计划任务失败: {(res.stderr or res.stdout).strip()}", file=sys.stderr)
+        return 1
+
+    payload = {
+        "action": "install",
+        "dry_run": False,
+        "task_name": task_name,
+        "interval_minutes": args.interval_minutes,
+        "execute": "wscript.exe",
+        "arguments": wscript_args,
+        "state_path": str(args.state),
+        "baseline_initialized": needs_baseline,
+        "baseline_summary": baseline_result,
+    }
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(f"[OK] 已安装计划任务：{task_name}（每 {args.interval_minutes} 分钟，wscript + run_hidden.vbs 零弹窗，0 AI 算力）")
+        print(f"总线脚本：{bus_script}")
+        print(f"基线状态：{args.state}")
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    task_info = query_scheduled_task(SCHEDULED_TASK_NAME)
+    state_exists = args.state.exists()
+    state = load_seen_state(args.state)
+    files_map = state.get("files") if isinstance(state.get("files"), dict) else {}
+    stale_map = state.get("stale_alerts") if isinstance(state.get("stale_alerts"), dict) else {}
+    payload = {
+        "scheduled_task": task_info,
+        "bus_seen": {
+            "path": str(args.state),
+            "exists": state_exists,
+            "schema_version": state.get("schema_version", "0.4"),
+            "updated_at": state.get("updated_at", ""),
+            "tracked_files_count": len(files_map),
+            "stale_alerts_count": len(stale_map),
+            "stale_task_ids": sorted(stale_map.keys()),
+        },
+    }
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        if task_info.get("installed"):
+            print(
+                f"计划任务：{task_info.get('task_name')} | 状态：{task_info.get('state')} | "
+                f"上次运行：{task_info.get('last_run') or '-'} (result={task_info.get('last_result')}) | "
+                f"下次运行：{task_info.get('next_run') or '-'}"
+            )
+        else:
+            print(f"计划任务：{SCHEDULED_TASK_NAME} 未安装")
+        print(
+            f"bus_seen.json：exists={state_exists} | tracked_files={len(files_map)} | "
+            f"stale_alerts={len(stale_map)} | updated_at={state.get('updated_at') or '-'}"
+        )
+        print(f"状态文件路径：{args.state}")
+    return 0
+
+
 def run_self_test() -> int:
     checks: list[tuple[str, bool, str]] = []
 
@@ -1094,6 +1315,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_dispatch.add_argument("--dry-run-notify", action="store_true", help="Register task but dry-run Feishu ACK")
     p_dispatch.add_argument("--json", action="store_true", help="Output JSON")
     p_dispatch.set_defaults(func=cmd_dispatch)
+
+    p_install = sub.add_parser(
+        "install-task",
+        parents=[shared],
+        help="Register/uninstall Windows hidden Scheduled Task via wscript + run_hidden.vbs",
+    )
+    p_install.add_argument("--interval-minutes", type=int, default=2, help="Sweep interval in minutes (default: 2)")
+    p_install.add_argument("--uninstall", action="store_true", help="Unregister the scheduled task")
+    p_install.add_argument("--exchange-dir", type=Path, default=DEFAULT_EXCHANGE_DIR, help="Root _交换区 directory")
+    p_install.add_argument("--state", type=Path, default=DEFAULT_STATE_PATH, help="Idempotent state bus_seen.json path")
+    p_install.add_argument(
+        "--review-dir",
+        type=Path,
+        default=DEFAULT_EXCHANGE_DIR / "Antigravity-待验收",
+        help="Output directory for review tickets",
+    )
+    p_install.add_argument("--stale-minutes", type=float, default=20.0, help="SLA stall threshold in minutes")
+    p_install.add_argument("--dry-run", action="store_true", help="Preview scheduled task action without mutating system")
+    p_install.add_argument("--json", action="store_true", help="Output JSON")
+    p_install.set_defaults(func=cmd_install_task)
+
+    p_status = sub.add_parser("status", help="Query scheduled task status and bus_seen.json summary")
+    p_status.add_argument("--state", type=Path, default=DEFAULT_STATE_PATH, help="Idempotent state bus_seen.json path")
+    p_status.add_argument("--json", action="store_true", help="Output JSON")
+    p_status.set_defaults(func=cmd_status)
 
     p_test = sub.add_parser("self-test", help="Run isolated temp-dir end-to-end self-test")
     p_test.set_defaults(func=lambda _args: run_self_test())

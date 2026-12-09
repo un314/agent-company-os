@@ -73,10 +73,11 @@ if ([string]::IsNullOrWhiteSpace($VaultRoot)) {
     if ($config -and -not [string]::IsNullOrWhiteSpace([string]$config.plugin_vault_dir)) {
         $VaultRoot = [string]$config.plugin_vault_dir
     } else {
-        # Auto-detect when this script lives inside a plugin-vault tree.
+        # Auto-detect when this script lives inside an agent-company-os / plugin-vault tree.
         $probe = $PSScriptRoot
         while (-not [string]::IsNullOrWhiteSpace($probe)) {
-            if ((Split-Path -Path $probe -Leaf) -eq "plugin-vault") { $VaultRoot = $probe; break }
+            $leaf = Split-Path -Path $probe -Leaf
+            if ($leaf -in @("agent-company-os", "plugin-vault")) { $VaultRoot = $probe; break }
             $parent = Split-Path -Path $probe -Parent
             if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $probe) { break }
             $probe = $parent

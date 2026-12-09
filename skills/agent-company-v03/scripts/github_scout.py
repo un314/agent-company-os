@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-v0.3 GitHub & Local Plugin-Vault Scout (zero external dependencies).
+v0.5 GitHub, Agent-Company-OS & Agent-Projects-Library Scout (zero external dependencies).
 
 Searches 4 sources before building any new tool or workflow:
-1. <plugin-vault>/manifest.json
-2. <plugin-vault>/skills/*/SKILL.md
+1. <agent-projects-library>/catalog/manifest.json (fallback: <vault>/manifest.json)
+2. <agent-company-os>/skills/*/SKILL.md + <agent-projects-library>/skills/*/SKILL.md
 3. 08_机房/工具/v0.3/* (resolved dynamically via paths_util)
 4. Live GitHub repositories via `gh search repos` (with 127.0.0.1:7897 proxy fallback)
 """
@@ -25,10 +25,50 @@ import paths_util
 
 DEFAULT_VAULT_ROOT = paths_util.PLUGIN_VAULT_HOME
 DEFAULT_V03_DIR = paths_util.TOOL_DIR
-FETCH_SCRIPT_PATH = (
-    DEFAULT_VAULT_ROOT / "scripts" / "fetch-project.ps1" if DEFAULT_VAULT_ROOT else None
-)
 PROXY_URL = "http://127.0.0.1:7897"
+
+
+def resolve_library_root(
+    vault_root: Path | None,
+    override: Path | None = None,
+) -> Path | None:
+    """Resolve sibling agent-projects-library root: override -> env -> config -> sibling -> None."""
+    if override is not None:
+        return override.expanduser().resolve()
+    env = os.environ.get("AGENT_PROJECTS_LIBRARY_HOME", "").strip()
+    if env:
+        return Path(env).expanduser().resolve()
+    configured = str(paths_util.load_config().get("agent_projects_library_dir", "") or "").strip()
+    if configured:
+        return paths_util.resolve_company_path(configured)
+    if vault_root is not None:
+        sibling = vault_root.expanduser().resolve().parent / "agent-projects-library"
+        if sibling.is_dir():
+            return sibling
+    # Fallback: check parent of repo if script lives inside agent-company-os / plugin-vault
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if parent.name.lower() in ("agent-company-os", "plugin-vault"):
+            sibling = parent.parent / "agent-projects-library"
+            if sibling.is_dir():
+                return sibling
+    return None
+
+
+def resolve_fetch_script(vault_root: Path | None, library_root: Path | None) -> Path | None:
+    """Locate fetch-project.ps1 in library_root or vault_root if present."""
+    candidates: list[Path] = []
+    if library_root is not None:
+        candidates.append(library_root / "scripts" / "fetch-project.ps1")
+    if vault_root is not None:
+        candidates.append(vault_root / "scripts" / "fetch-project.ps1")
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return vault_root / "scripts" / "fetch-project.ps1" if vault_root else None
+
+
+FETCH_SCRIPT_PATH = resolve_fetch_script(DEFAULT_VAULT_ROOT, resolve_library_root(DEFAULT_VAULT_ROOT))
 
 
 def configure_stdio() -> None:
@@ -72,69 +112,102 @@ def is_port_open(host: str = "127.0.0.1", port: int = 7897, timeout: float = 0.5
         return False
 
 
-def fetch_command_for(repo: str) -> str:
+def fetch_command_for(repo: str, fetch_script: Path | None = None) -> str:
     """Build exact PowerShell fetch-project command for an owner/repo."""
-    if FETCH_SCRIPT_PATH is None:
-        return "（未配置 plugin-vault，跳过 fetch 命令）"
+    script = fetch_script or FETCH_SCRIPT_PATH
+    if script is None:
+        return f"git clone --depth 1 https://github.com/{repo}.git"
     return (
-        f"powershell -ExecutionPolicy Bypass -File {FETCH_SCRIPT_PATH} "
+        f"powershell -ExecutionPolicy Bypass -File {script} "
         f"-Repo {repo}"
     )
 
 
-def clean_command() -> str:
+def clean_command(fetch_script: Path | None = None) -> str:
     """Build exact PowerShell cleanup command for temporary fetched projects."""
-    return f"powershell -ExecutionPolicy Bypass -File {FETCH_SCRIPT_PATH} -Clean"
+    script = fetch_script or FETCH_SCRIPT_PATH
+    if script is None:
+        return "（未配置 fetch-project.ps1）"
+    return f"powershell -ExecutionPolicy Bypass -File {script} -Clean"
+
+
+def find_manifest_paths(vault_root: Path | None, library_root: Path | None) -> list[Path]:
+    """Return existing manifest.json paths across agent-projects-library and vault."""
+    candidates: list[Path] = []
+    if library_root is not None:
+        candidates.append(library_root / "catalog" / "manifest.json")
+        candidates.append(library_root / "manifest.json")
+    if vault_root is not None:
+        candidates.append(vault_root / "manifest.json")
+    seen: set[Path] = set()
+    existing: list[Path] = []
+    for cand in candidates:
+        resolved = cand.expanduser().resolve()
+        if resolved not in seen and resolved.is_file():
+            seen.add(resolved)
+            existing.append(resolved)
+    return existing
 
 
 def search_manifest(
-    manifest_path: Path,
+    manifest_paths: Path | list[Path],
     tokens: list[str],
     limit: int,
+    fetch_script: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Search plugin-vault manifest.json entries."""
-    if not manifest_path.exists():
-        return []
-    try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8", errors="replace"))
-    except (OSError, json.JSONDecodeError):
-        return []
-
-    plugins = data.get("plugins", [])
-    if not isinstance(plugins, list):
-        return []
-
+    """Search manifest.json entries across one or more manifest files."""
+    paths = [manifest_paths] if isinstance(manifest_paths, Path) else list(manifest_paths)
     hits: list[tuple[tuple[int, int, str], dict[str, Any]]] = []
-    for entry in plugins:
-        if not isinstance(entry, dict):
-            continue
-        name = str(entry.get("name", "")).strip()
-        upstream = str(entry.get("upstream", "")).strip()
-        category = str(entry.get("category") or entry.get("cat") or "").strip()
-        desc = str(
-            entry.get("desc")
-            or entry.get("notes")
-            or entry.get("description")
-            or ""
-        ).strip()
+    seen_keys: set[tuple[str, str]] = set()
 
-        score = score_tokens(tokens, name, upstream, category, desc)
-        if score <= 0:
+    for manifest_path in paths:
+        if not manifest_path.exists():
+            continue
+        try:
+            data = json.loads(manifest_path.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, json.JSONDecodeError):
             continue
 
-        name_hits = score_tokens(tokens, name)
-        item: dict[str, Any] = {
-            "source": "manifest",
-            "name": name,
-            "upstream": upstream,
-            "category": category,
-            "desc": desc,
-            "local": str(entry.get("local", "")).strip(),
-            "score": score,
-        }
-        if upstream:
-            item["fetch_command"] = fetch_command_for(upstream)
-        hits.append(((score, name_hits, name.lower()), item))
+        plugins = data.get("plugins", [])
+        if not isinstance(plugins, list):
+            continue
+
+        for entry in plugins:
+            if not isinstance(entry, dict):
+                continue
+            name = str(entry.get("name", "")).strip()
+            upstream = str(entry.get("upstream", "")).strip()
+            dedup_key = (name.lower(), upstream.lower())
+            if dedup_key in seen_keys:
+                continue
+
+            category = str(entry.get("category") or entry.get("cat") or "").strip()
+            desc = str(
+                entry.get("desc")
+                or entry.get("notes")
+                or entry.get("description")
+                or ""
+            ).strip()
+
+            score = score_tokens(tokens, name, upstream, category, desc)
+            if score <= 0:
+                continue
+            seen_keys.add(dedup_key)
+
+            name_hits = score_tokens(tokens, name)
+            item: dict[str, Any] = {
+                "source": "manifest",
+                "manifest": str(manifest_path),
+                "name": name,
+                "upstream": upstream,
+                "category": category,
+                "desc": desc,
+                "local": str(entry.get("local", "")).strip(),
+                "score": score,
+            }
+            if upstream:
+                item["fetch_command"] = fetch_command_for(upstream, fetch_script=fetch_script)
+            hits.append(((score, name_hits, name.lower()), item))
 
     hits.sort(key=lambda pair: (-pair[0][0], -pair[0][1], pair[0][2]))
     return [item for _, item in hits[:limit]]
@@ -191,41 +264,53 @@ def parse_skill_frontmatter(skill_md: Path) -> tuple[str, str]:
 
 
 def search_vault_skills(
-    skills_dir: Path,
+    skills_sources: Path | list[tuple[str, Path]],
     tokens: list[str],
     limit: int,
 ) -> list[dict[str, Any]]:
-    """Search plugin-vault/skills/*/SKILL.md files."""
-    if not skills_dir.exists():
-        return []
+    """Search skills/*/SKILL.md across agent-company-os and agent-projects-library."""
+    if isinstance(skills_sources, Path):
+        sources = [("vault", skills_sources)]
+    else:
+        sources = list(skills_sources)
 
     hits: list[tuple[tuple[int, int, str], dict[str, Any]]] = []
-    for child in sorted(skills_dir.iterdir(), key=lambda p: p.name.lower()):
-        if not child.is_dir() or child.name.startswith("."):
-            continue
-        skill_md = child / "SKILL.md"
-        if not skill_md.exists():
-            continue
+    seen_dirs: set[str] = set()
 
-        fm_name, fm_desc = parse_skill_frontmatter(skill_md)
-        score = score_tokens(tokens, child.name, fm_name, fm_desc)
-        if score <= 0:
+    for repo_label, skills_dir in sources:
+        if not skills_dir.exists():
             continue
+        for child in sorted(skills_dir.iterdir(), key=lambda p: p.name.lower()):
+            if not child.is_dir() or child.name.startswith("."):
+                continue
+            key = child.name.lower()
+            if key in seen_dirs:
+                continue
+            skill_md = child / "SKILL.md"
+            if not skill_md.exists():
+                continue
 
-        dir_hits = score_tokens(tokens, child.name, fm_name)
-        hits.append(
-            (
-                (score, dir_hits, child.name.lower()),
-                {
-                    "source": "vault_skill",
-                    "dir_name": child.name,
-                    "name": fm_name or child.name,
-                    "description": fm_desc,
-                    "path": str(skill_md),
-                    "score": score,
-                },
+            fm_name, fm_desc = parse_skill_frontmatter(skill_md)
+            score = score_tokens(tokens, child.name, fm_name, fm_desc)
+            if score <= 0:
+                continue
+            seen_dirs.add(key)
+
+            dir_hits = score_tokens(tokens, child.name, fm_name)
+            hits.append(
+                (
+                    (score, dir_hits, key),
+                    {
+                        "source": "vault_skill",
+                        "repo": repo_label,
+                        "dir_name": child.name,
+                        "name": fm_name or child.name,
+                        "description": fm_desc,
+                        "path": str(skill_md),
+                        "score": score,
+                    },
+                )
             )
-        )
 
     hits.sort(key=lambda pair: (-pair[0][0], -pair[0][1], pair[0][2]))
     return [item for _, item in hits[:limit]]
@@ -365,12 +450,12 @@ def _format_gh_repos(raw: Any) -> list[dict[str, Any]]:
 def format_text_report(payload: dict[str, Any]) -> str:
     """Render concise human-readable scout output."""
     lines: list[str] = [
-        f"=== GitHub & Plugin-Vault Scout: query={payload['query']!r} (limit={payload['limit']}) ==="
+        f"=== Agent Company OS & Projects Library Scout: query={payload['query']!r} (limit={payload['limit']}) ==="
     ]
     sources = payload["sources"]
 
     manifest_hits = sources["manifest"]
-    lines.append(f"\n[1] plugin-vault/manifest.json ({len(manifest_hits)} hit(s))")
+    lines.append(f"\n[1] catalog/manifest.json ({len(manifest_hits)} hit(s))")
     if not manifest_hits:
         lines.append("  (none)")
     for item in manifest_hits:
@@ -382,12 +467,13 @@ def format_text_report(payload: dict[str, Any]) -> str:
             lines.append(f"    拉取: {item['fetch_command']}")
 
     skill_hits = sources["vault_skills"]
-    lines.append(f"\n[2] plugin-vault/skills/*/SKILL.md ({len(skill_hits)} hit(s))")
+    lines.append(f"\n[2] skills/*/SKILL.md [agent-company-os + agent-projects-library] ({len(skill_hits)} hit(s))")
     if not skill_hits:
         lines.append("  (none)")
     for item in skill_hits:
         desc_short = item["description"][:140] + ("..." if len(item["description"]) > 140 else "")
-        lines.append(f"  - {item['dir_name']} (score={item['score']}): {desc_short}")
+        repo_tag = item.get("repo") or "vault"
+        lines.append(f"  - [{repo_tag}] {item['dir_name']} (score={item['score']}): {desc_short}")
 
     local_hits = sources["local_v03"]
     lines.append(f"\n[3] 08_机房/工具/v0.3/ ({len(local_hits)} hit(s))")
@@ -418,7 +504,7 @@ def format_text_report(payload: dict[str, Any]) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Search local plugin-vault, v0.3 tools, and live GitHub before building."
+        description="Search agent-company-os, sibling agent-projects-library, local v0.3 tools, and live GitHub before building."
     )
     parser.add_argument("--query", required=True, help="Search keywords (whitespace-separated)")
     parser.add_argument("--limit", type=int, default=5, help="Max results per source (default: 5)")
@@ -427,7 +513,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--vault-root",
         type=Path,
         default=DEFAULT_VAULT_ROOT,
-        help="Override plugin-vault root directory",
+        help="Override agent-company-os / plugin-vault root directory",
+    )
+    parser.add_argument(
+        "--library-root",
+        type=Path,
+        default=None,
+        help="Override sibling agent-projects-library root directory",
     )
     parser.add_argument(
         "--v03-dir",
@@ -453,12 +545,19 @@ def main() -> int:
 
     tokens = tokenize_query(query)
     vault_root = args.vault_root
+    library_root = resolve_library_root(vault_root, args.library_root)
+    fetch_script = resolve_fetch_script(vault_root, library_root)
+
+    manifest_paths = find_manifest_paths(vault_root, library_root)
+    manifest_hits = search_manifest(manifest_paths, tokens, args.limit, fetch_script=fetch_script)
+
+    skill_sources: list[tuple[str, Path]] = []
     if vault_root is not None:
-        manifest_hits = search_manifest(vault_root / "manifest.json", tokens, args.limit)
-        skill_hits = search_vault_skills(vault_root / "skills", tokens, args.limit)
-    else:
-        manifest_hits = []
-        skill_hits = []
+        skill_sources.append(("agent-company-os", vault_root / "skills"))
+    if library_root is not None:
+        skill_sources.append(("agent-projects-library", library_root / "skills"))
+    skill_hits = search_vault_skills(skill_sources, tokens, args.limit) if skill_sources else []
+
     local_hits = search_local_v03(args.v03_dir, tokens, args.limit)
     gh_hits, gh_status, gh_err = run_gh_search(query, args.limit)
 
@@ -466,6 +565,8 @@ def main() -> int:
         "query": query,
         "limit": args.limit,
         "tokens": tokens,
+        "vault_root": str(vault_root) if vault_root else None,
+        "library_root": str(library_root) if library_root else None,
         "sources": {
             "manifest": manifest_hits,
             "vault_skills": skill_hits,
@@ -474,7 +575,7 @@ def main() -> int:
         },
         "github_status": gh_status,
         "github_error": gh_err,
-        "clean_command": clean_command(),
+        "clean_command": clean_command(fetch_script),
     }
 
     if args.json:

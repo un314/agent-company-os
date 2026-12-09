@@ -1,14 +1,14 @@
 <div align="center">
 
-# Agent Company & Plugin Vault
+# Agent Company OS
 
 **English** | [简体中文](README.zh-CN.md)
 
-Modular Personal Multi-Agent Orchestration Framework & Open-Source Skill Vault (v0.4.2)
+Personal Multi-Agent Company Orchestration System (`un314/agent-company-os`, **v0.5.0**)
 
-Built on a decoupled **Brains / Hands / Channels** three-pool architecture unifying multi-model collaboration, zero-token script operations, and a standardized skill library.
+Built on a decoupled **Brains / Hands / Channels** three-pool architecture with a unified zero-black-box CLI (`company.py`), deterministic closed-loop task bus, bidirectional Feishu bridge, and 100% Python stdlib core modules.
 
-[![Version](https://img.shields.io/badge/version-v0.4.2-blue.svg)](https://github.com/un314/plugin-vault)
+[![Version](https://img.shields.io/badge/version-v0.5.0-blue.svg)](https://github.com/un314/agent-company-os)
 [![Self-Test](https://img.shields.io/badge/self--test-13%2F13%20PASS-brightgreen.svg)](#5-quick-start)
 [![Zero Dependencies](https://img.shields.io/badge/Python-stdlib%20only-informational.svg)](#4-repository-structure-and-core-modules)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-orange.svg)](#8-license-and-commercial-authorization)
@@ -23,10 +23,13 @@ When working across multiple AI tools (Google Antigravity / Gemini, Claude, Chat
 
 1. **Compute Mismatch**: Routing deterministic tasks (search, environment health checks, inbox patrols, formatting) to expensive flagship reasoning models.
 2. **Vendor & Path Coupling**: Workflows hardcoded to a single model or machine-local paths break when switching primary models or migrating machines.
-3. **Cross-Device Fragmentation**: Mobile dispatch (e.g., Feishu) and local automated execution lack a unified task ledger and permission gate.
-4. **Lost Operational Know-How**: Proven multi-step procedures stay trapped in chat history instead of becoming repeatable, deterministic scripts.
+3. **Cross-Device Fragmentation**: Mobile dispatch (e.g., Feishu) and local automated execution lack a unified task ledger, ACK/delivery loop, and permission gate.
+4. **Hidden Wrapper & Black-Box Creep**: Thin wrapper scripts and scattered triggers obscure what runs where, what files are mutated, and where logs live.
 
-This repository provides a portable, zero-external-Python-dependency **Three-Pool Decoupled** orchestration base, paired with a structured open-source project manifest (`manifest.json`, currently indexing **89** projects) and a standardized skill vault (`skills/`, currently containing **46** skill packages) to dispatch work across models and local scripts by cost tier.
+**Agent Company OS (`v0.5.0`)** eliminates redundant wrappers and black-box orchestration into a **zero-redundancy 16-file core toolkit** (plus config template) under `skills/agent-company-v03/scripts/`, unified behind a single searchable entry CLI (`py company.py map`).
+
+> **Companion Archive — Reusable Skills & Open-Source Project Catalog**:  
+> All 42 general-purpose reusable skills and the 89-project open-source catalog (`catalog/manifest.json`) live in the sibling repository **[un314/agent-projects-library](https://github.com/un314/agent-projects-library)**. `github_scout.py` automatically detects and searches both `agent-company-os` (4 core company skills) and sibling `agent-projects-library` (42 skills + 89 projects) during Search-First checks.
 
 ---
 
@@ -37,44 +40,47 @@ flowchart TD
     User["User (Mobile Feishu / Local Terminal)"] --> Channel["Channels Pool<br/>Feishu Command Group · Local Exchange · GitHub Ledger · Reserved WeCom/ClawChat/Slack"]
     Channel --> Brain["Brains Pool (Swappable / Extensible / min_active_brains >= 1)<br/>single · dual_review · council<br/>Supports Google Gemini / Claude / ChatGPT / DeepSeek-R1 / Grok"]
 
-    Brain -->|"Pre-Task Search-First"| Scout["4-Source Scout (github_scout.py)<br/>manifest index + skills vault + local scripts + live GitHub search"]
+    Brain -->|"Pre-Task Search-First"| Scout["4-Source Scout (py company.py scout)<br/>agent-projects-library (89 projects + 42 skills) + agent-company-os (4 skills) + local scripts + live GitHub"]
     Scout -->|"Task Breakdown + Acceptance Checklist"| Hands{"Lowest-Cost-Tier Dispatch (Hands Pool)"}
 
-    Hands -->|"Deterministic Scripts (Tier 0)"| H1["Local Scripts (Doctor / Patrol / Ledger / Card Push)"]
-    Hands -->|"Local Pre-Compression"| H2["Local Ollama (Log Condensation / Triage)"]
+    Hands -->|"Deterministic Scripts (Tier 0)"| H1["Local Scripts (company.py / Bus / Ledger / Doctor / Card Push)"]
+    Hands -->|"Local Pre-Compression (Tier 1)"| H2["Local Ollama (Log Condensation / Triage / Fallback Chat)"]
     Hands -->|"ByteDance Ecosystem"| H3["Trae CN (Feishu I/O / Batch Execution)"]
     Hands -->|"Lightweight Models"| H4["Fast Models (Flash / Hydrogen)"]
-    Hands -->|"Plugin Pipeline"| H5["DSH Workbench (Extension Plugins / Headless Pipelines)"]
+    Hands -->|"Plugin Pipeline / Direct API"| H5["DSH Workbench & DeepSeek API Worker"]
     Hands -->|"Tencent Ecosystem"| H6["Tencent WorkBuddy (WeChat & Office, toggleable anytime)"]
 
     H1 & H2 & H3 & H4 & H5 & H6 --> Gate["G3 Acceptance Gate + 13 Automated Self-Tests<br/>Zero-Plaintext-Secret Check · Disabled-Hand Hard Block"]
     Gate -->|"Delivery Notice"| Channel
-    Gate -->|"Passes Rule-of-Three Reuse Gate"| Vault["Codification (codify_to_vault.py)<br/>Auto-Sanitize → Package SKILL.md → Push to GitHub"]
+    Gate -->|"Passes Rule-of-Three Reuse Gate"| Vault["Codification (py company.py codify)<br/>Auto-Sanitize → Package SKILL.md → Push to GitHub"]
 ```
 
 ---
 
 ## 3. Core Capabilities
 
+* **Unified Searchable Entry CLI (`company.py`)**:
+  * `py company.py map [--query <keyword>] [--json]` prints a complete, searchable transparency table of every module in `agent-company-os` (command, purpose, inputs, outputs/state files, log path, and cost tier).
+  * Clean pass-through subcommands: `init`, `switch`, `ledger`, `dispatch`, `sweep`, `bus`, `feishu`, `notify`, `deepseek`, `ollama`, `scout`, `codify`, `doctor`, and `self-test`.
 * **Swappable Multi-Brain Pool (`brains`)**: Vendor-agnostic. Ships with `google_gemini`, `claude_brain`, `openai_codex`, `deepseek_r1`, and `grok_brain`, plus custom extensions; enforces `min_active_brains >= 1` at the core and supports instant primary-brain switching or switching between `single`, `dual_review`, and `council` collaboration modes.
-* **Hard Hand Switches & Dispatch Gates (`hands`)**: Unified management for local scripts, Ollama, Trae, Tencent WorkBuddy, DSH Workbench, and lightweight models. Once any hand is disabled, dispatch scripts and the task ledger enforce hard blocks against accidental dispatch; supports natural-language toggle commands.
-* **Zero-Token Local Ops Suite (Tier 0)**:
-  * `company_doctor.ps1`: Runs a 6-point environment health check in ~0.4s (config baseline, proxy/client/Ollama liveness, three-pool summary, pending inbox queue, and Git/plugin mirror hash consistency).
-  * `watch_inbox.ps1` + hidden Windows Scheduled Task: Exits silently on empty queues with zero model token usage; deduplicates new tickets and pushes Feishu alerts when work arrives.
-* **Feishu Bidirectional Loop (`channels`)**: Outbound interactive cards signed with HMAC-SHA256 for Feishu group custom bots; inbound allowlist-verified task dispatch, three-pool switching, and health checks.
-* **v0.4.3 Transparent Closed-Loop Bus & Bidirectional Bridge** (see **[docs/CLOSED_LOOP_ARCHITECTURE.md](docs/CLOSED_LOOP_ARCHITECTURE.md)** for the zero-black-box audit spec):
-  * `closed_loop_bus.py` + `closed_loop_sweep.ps1` / `安装闭环总线任务.ps1`: Deterministic dispatch gates (`hand_switch` + `--pkg` file check + forced `accepted` ACK) and a 2-minute hidden sweep tracking exchange receipts (`bus_seen.json` idempotency), review tickets, `delivered` cards, and 20-minute SLA stall alerts (60m cooldown) with zero AI tokens.
-  * `feishu_bridge.py` + `feishu_bridge_ctl.ps1`: Long-connection bidirectional Feishu bridge (`im.message.receive_v1`) with strict `allowed_feishu_open_ids` enforcement, immediate slow-route ACK, 4-route dispatch (`ping` / `Task` / `Quant` / `Doctor` / Chat), and automatic local Ollama fallback.
-  * `deepseek_worker.py`: Pure-stdlib DeepSeek `/chat/completions` worker gated by `hands.deepseek_api.enabled` with automatic secret redaction and `--dry-run`.
-* **Search-to-Codification Loop**: `github_scout.py` (4-source search) and `codify_to_vault.py` (with regex guards for secrets and webhooks) turn workflows passing the Rule-of-Three reuse gate into parameterized scripts and `SKILL.md` packages.
-* **Cross-Machine Portability & Clean-Room Verification**: Zero hardcoded usernames or drive letters; verified via clean-room testing in an empty directory (Test 13)—clone anywhere, initialize, and select your primary brain.
+* **Hard Hand Switches & Dispatch Gates (`hands`)**: Unified management for local scripts, Ollama, Trae, Tencent WorkBuddy, DSH Workbench, DeepSeek API, and lightweight models. Disabled hands are blocked deterministically by `hand_switch.py`, `task_ledger.py`, and `closed_loop_bus.py`.
+* **Self-Managing Closed-Loop Bus (`closed_loop_bus.py`)** (see **[docs/CLOSED_LOOP_ARCHITECTURE.md](docs/CLOSED_LOOP_ARCHITECTURE.md)**):
+  * `dispatch`: validates hand switch + `--pkg` file presence -> creates `queued` ledger record -> sends forced `accepted` Feishu ACK card.
+  * `sweep`: idempotent exchange-folder scan (`bus_seen.json` via `mtime_ns + size`) -> updates ledger to `review` -> generates `REVIEW-*.md` -> pushes `delivered` card -> triggers 20-minute SLA stall alerts (60m cooldown).
+  * `install-task` & `status`: natively registers/uninstalls the hidden Windows Scheduled Task `AgentCompany_ClosedLoopBus_v04` (every 2 minutes via `wscript.exe //B //Nologo run_hidden.vbs py closed_loop_bus.py sweep`, with `--dry-run`) and queries task + `bus_seen.json` status without external wrapper scripts.
+* **Self-Managing Bidirectional Feishu Bridge (`feishu_bridge.py`)**:
+  * Long-connection `im.message.receive_v1` event loop with strict `allowed_feishu_open_ids` enforcement, immediate slow-route ACK, 4-route dispatch (`ping` / Task / Quant / Doctor / Chat), and automatic local Ollama fallback.
+  * Native `start` / `stop` / `restart` / `status` / `run` / `self-test` subcommands (detaches via `pythonw.exe` / `run_hidden.vbs` and tracks `_同步/feishu_bridge.pid` + `_同步/feishu_bridge_heartbeat.json`).
+* **Search-to-Codification Loop**: `github_scout.py` searches sibling `agent-projects-library` (`catalog/manifest.json` + 42 `skills/`) alongside `agent-company-os` (4 core `skills/`), local tools, and live GitHub; `codify_to_vault.py` enforces regex guards against secrets/webhooks and packages repeatable workflows into `SKILL.md`.
+* **Cross-Machine Portability & Clean-Room Verification**: Zero hardcoded usernames or drive letters; verified via clean-room testing in an empty directory (Test 13).
 
-### Related Project: Standalone Affective Memory & Relationship Kernel
+### Related Repositories & Core Docs
 
-* **[un314/relationship-memory](https://github.com/un314/relationship-memory)** — A zero-dependency Affective Memory and Relationship State system built on Node.js 24 built-in SQLite, integrating cognitive psychology, memory neuroscience, and a spiking neuron skeleton (see its [SCIENTIFIC_FOUNDATIONS.md](https://github.com/un314/relationship-memory/blob/main/SCIENTIFIC_FOUNDATIONS.md)), featuring multi-agent isolation, FTS5 working memory, cross-session handoffs, and an MCP server.
-* **Repo Separation & Coupling Principles**: Natural conversation, questions, and collaboration drive relationship evolution organically—the system **explicitly rejects gamified "affection bars" or dedicated affinity-grinding channels**. Workflow orchestration and affective memory are deliberately kept in separate repositories so high-frequency engineering logs do not pollute the multi-factor affective model and cause **overfitting or noise distortion**.
-* **Bridge Protocol**: The single-source-of-truth boundary between workflow tickets (`05_工单`) and memory handoffs (`handoffs`), along with the 3 standard MCP hook points, is documented in **[docs/MEMORY_BRIDGE.md](docs/MEMORY_BRIDGE.md)**.
-* **Absorbed Patterns & Provenance**: Overnight watchdog anti-livelock, multi-brain adversarial final review with `KILL` circuit breaking, accessibility-tree desktop automation (`agent-desktop`), Android device control (`artemis`), and anti-AI-slop prompt standards are documented in **[docs/ABSORBED_PATTERNS.md](docs/ABSORBED_PATTERNS.md)**.
+* **[un314/agent-projects-library](https://github.com/un314/agent-projects-library)** — Sibling archive holding the **89 open-source project catalog (`catalog/manifest.json`)**, **42 reusable skills (`skills/`)**, and **18 hands-on agent playbooks**.
+* **[un314/relationship-memory](https://github.com/un314/relationship-memory)** — Standalone zero-dependency Affective Memory and Relationship State kernel on Node.js 24 SQLite (kept separate so high-frequency engineering logs never overfit affective state).
+* **[docs/CLOSED_LOOP_ARCHITECTURE.md](docs/CLOSED_LOOP_ARCHITECTURE.md)** — Zero-black-box trigger, I/O, state, log, and fallback matrix.
+* **[docs/MEMORY_BRIDGE.md](docs/MEMORY_BRIDGE.md)** — Single-source-of-truth boundary between workflow tickets (`05_工单`) and memory handoffs (`handoffs`).
+* **[docs/ABSORBED_PATTERNS.md](docs/ABSORBED_PATTERNS.md)** — Provenance and engineering standards for watchdog anti-livelock, adversarial final review, desktop/Android automation, and anti-slop rules.
 
 ---
 
@@ -84,69 +90,74 @@ flowchart TD
 
 | Path | Type | Description |
 | :--- | :--- | :--- |
-| `manifest.json` | Index Data | Structured manifest of **89** open-source projects (upstream repo, type, category, local storage policy, runtime mode) |
-| `PROJECTS.md` | Master Index | Human-readable catalog of all indexed projects with upstream and profile links |
-| `projects/<name>/README.md` | Project Profiles | Per-project profile (purpose, fetch commands, and caveats) |
-| `categories/` | Category Indexes | Domain views: `ai.md` (AI frameworks & agents), `resources.md` (tools & resources), `life-tech.md` (life & tech), `browsers.md` (browser engines) |
-| `skills/` | Skill Vault | **46** standardized AI skill packages (`SKILL.md` + `scripts/`), compatible with Antigravity and Trae |
-| `scripts/` | Repo Ops | `fetch-project.ps1` (shallow clone to `%TEMP%` on demand, `-Clean` to purge), `fetch-skill.ps1`, `sync-skills.ps1`, `push-api.ps1` |
-| `bootstrap.ps1` / `verify.ps1` | Recovery | Directory restoration and usability verification scripts after OS reinstall or machine migration |
-| `STATUS.md` | Status Log | Repository maintenance and component deployment snapshot |
+| `skills/agent-company-v03/` | Core Engine | Portable Agent Company OS toolkit (`company.py` + 15 zero-redundancy core modules + config template) |
+| `skills/overnight-watchdog/` | Core Skill | Overnight batch watchdog, anti-livelock loop probe, intervention cap & `KILL` circuit breaker |
+| `skills/tier0-ops-suite/` | Core Skill | Tier-0 deterministic ops suite (G2/G3 quality gates, multi-repo Git fleet status, exchange archiver) |
+| `skills/feishu-task-dispatch/` | Core Skill | 3-route Feishu command-group skill template (task dispatch, natural-language pool switching, doctor) |
+| `docs/` | Architecture | `CLOSED_LOOP_ARCHITECTURE.md`, `MEMORY_BRIDGE.md`, `ABSORBED_PATTERNS.md` |
+| `scripts/` | Repo Utilities | `fetch-project.ps1`, `fetch-skill.ps1`, `sync-skills.ps1`, etc. |
 
-### 4.2 Core Skill Package `skills/agent-company-v03/scripts/`
+### 4.2 Zero-Redundancy Core Layout (`skills/agent-company-v03/scripts/`)
 
-| File | Runtime Dependency | Responsibility |
-| :--- | :--- | :--- |
-| `init_company.py` / `一键初始化公司.ps1` | Python stdlib | Initializes directory skeleton, detects local tool paths, supports `--brain` primary selection, and generates sanitized local config & dashboard |
-| `paths_util.py` | Python stdlib | Dynamic path resolution (`AGENT_COMPANY_HOME` → script-relative → `Path.home()` fallback; zero hardcoded paths) |
-| `hand_switch.py` / `切换手开关.ps1` | Python stdlib | Manages CRUD across `brains` / `hands` / `channels`, primary-brain swaps, collaboration mode switching, dispatch gating, and dashboard rendering |
-| `task_ledger.py` | Python stdlib | Single-source-of-truth task ledger (`_同步/tasks_v03.json`), blocks disabled hands, and renders the task board |
-| `feishu_notify.py` | Python stdlib | Feishu interactive card notifier supporting intake / approval / delivery / summary events, HMAC-SHA256 signing, and `--dry-run` |
-| `closed_loop_bus.py` / `closed_loop_sweep.ps1` / `安装闭环总线任务.ps1` | Python stdlib + PS 5.1 | v0.4.3 deterministic closed-loop bus: gated dispatch (`accepted` ACK), 2-min hidden sweep for receipts (`delivered` card + review ticket), and 20-min SLA stall alerts |
-| `feishu_bridge.py` / `feishu_bridge_ctl.ps1` | Python stdlib + `lark-cli` | v0.4.3 bidirectional Feishu WebSocket bridge: allowlist enforcement, immediate ACK, 4-route dispatch, DeepSeek chat with Ollama fallback, and start/stop/status wrapper |
-| `deepseek_worker.py` | Python stdlib | v0.4.3 DeepSeek direct API worker gated by `hands.deepseek_api.enabled` with secret redaction and `--dry-run` |
-| `start_antigravity_task.ps1` | PowerShell 5.1 | Feishu inbound intake: allowlist check → proxy/client probe → ticket creation → direct dispatch or pending queue → card reply |
-| `company_doctor.ps1` | PowerShell 5.1 | Local environment doctor: checks config baseline, process liveness, three-pool state, queue backlog, and mirror hashes; supports `-FixMirror` and `-Full` |
-| `watch_inbox.ps1` / `安装待接单巡检任务.ps1` | PowerShell 5.1 | Silent background inbox patrol with deduplicated alerts and Windows hidden Scheduled Task registration/removal |
-| `ollama_compress.py` | Python stdlib | Calls local Ollama to pre-compress long logs and documents, reducing flagship model token usage |
-| `github_scout.py` | Python stdlib + `gh` | 4-source search (local manifest + skill vault + local scripts + live GitHub search) |
-| `codify_to_vault.py` | Python stdlib | Packages and pushes skills to the vault with regex blocking for `.local.json` / PATs / webhooks and auto-updates indexes |
-| `run_self_test.ps1` | PowerShell 5.1 | **13** end-to-end automated self-tests (secret-leak guard, min-brain guard, disabled-hand block, empty-dir clean-room test) |
-| `company_config.template.json` | JSON Template | Relative-path, zero-credential config template (local runtime `company_config.local.json` is gitignored) |
+`company.py` serves as the unified CLI over the 16 core operational files (plus `company_config.template.json`):
 
-> Also included: `skills/feishu-task-dispatch/SKILL.md`, a 3-route Feishu command-group skill template (task dispatch, three-pool switching, and health check).
+| File | Subcommand / Role | Runtime | Responsibility |
+| :--- | :--- | :--- | :--- |
+| `company.py` | `map` / all pass-throughs | Python stdlib | Unified zero-black-box CLI & searchable module map (`py company.py map [--query ...]`) |
+| `init_company.py` | `py company.py init` | Python stdlib | Initializes directory skeleton, detects local software, writes sanitized `company_config.local.json`, renders boards |
+| `paths_util.py` | Shared library | Python stdlib | Dynamic path resolution (`AGENT_COMPANY_HOME` -> script-relative -> `Path.home()`; zero hardcoded paths) |
+| `hand_switch.py` | `py company.py switch` | Python stdlib | Manages `brains` / `hands` / `channels` pools, primary-brain swaps (`min_active_brains >= 1`), gates & boards |
+| `task_ledger.py` | `py company.py ledger` | Python stdlib | Single-source-of-truth task ledger (`_同步/tasks_v03.json`), blocks disabled hands, renders task board |
+| `closed_loop_bus.py` | `dispatch` / `sweep` / `bus` | Python stdlib | Deterministic closed-loop bus (`dispatch`, `sweep`, `install-task`, `status`, `--self-test`) |
+| `feishu_bridge.py` | `py company.py feishu` | Python stdlib + `lark-cli` | Self-managing Feishu WebSocket bridge (`start`, `stop`, `restart`, `status`, `run`, `self-test`, `--simulate`) |
+| `feishu_notify.py` | `py company.py notify` | Python stdlib | Feishu interactive card notifier (`accepted` / `approval` / `delivered` / `digest`, HMAC-SHA256, `--dry-run`) |
+| `deepseek_worker.py` | `py company.py deepseek` | Python stdlib | DeepSeek `/chat/completions` worker gated by `hands.deepseek_api.enabled` with secret redaction |
+| `ollama_compress.py` | `py company.py ollama` | Python stdlib | Local Ollama log/document pre-compressor (`qwen2.5:3b`, zero cloud token cost) |
+| `github_scout.py` | `py company.py scout` | Python stdlib + `gh` | 4-source search (sibling `agent-projects-library` 89 projects + 42 skills, `agent-company-os` 4 skills, local tools, GitHub) |
+| `codify_to_vault.py` | `py company.py codify` | Python stdlib | Packages verified skills into `skills/<name>/` with secret regex guards and AGY mirror sync |
+| `company_doctor.ps1` | `py company.py doctor` | PowerShell 5.1 | 6-point environment doctor (config baseline, process liveness, pools, inbox backlog, mirror hashes, `-Full`) |
+| `run_self_test.ps1` | `py company.py self-test --full` | PowerShell 5.1 | 13 end-to-end automated self-tests (secret-leak guard, brain lock, disabled-hand block, clean-room test) |
+| `start_antigravity_task.ps1` | Feishu task intake | PowerShell 5.1 | Allowlist validation -> proxy/client probe -> ledger registration -> API/queue dispatch -> card ACK |
+| `run_hidden.vbs` | Windowless launcher | WSH / VBScript | Zero-popup hidden launcher (`SW_HIDE=0`) supporting `.ps1`, `.py`, and CLI commands for scheduled tasks |
+| `company_config.template.json` | Config template | JSON | Zero-credential, relative-path three-pool template (`claude_auto_enabled: false`) |
 
 ---
 
 ## 5. Quick Start
 
-**Prerequisites**: Python 3.11+ (`py` launcher on Windows), Git, PowerShell 5.1+ (optional: GitHub CLI `gh`, local Ollama).
+**Prerequisites**: Python 3.11+ (`py` launcher on Windows), Git, PowerShell 5.1+ (optional: GitHub CLI `gh`, local Ollama, sibling `un314/agent-projects-library`).
 
-### 1. Clone the Repository
-
-```powershell
-git clone https://github.com/un314/plugin-vault.git E:\my-agent-vault
-```
-
-### 2. Initialize Your Workspace (Optional Primary Brain)
-
-Copy `skills/agent-company-v03/scripts/` to your target workspace directory (e.g., `E:\MyCompany\08_机房\工具\v0.3\`, with the config template under `08_机房\配置\`), then initialize:
+### 1. Clone Repositories
 
 ```powershell
-# Initialize with default Google Gemini primary brain
-powershell -ExecutionPolicy Bypass -File .\一键初始化公司.ps1
-
-# Or specify Claude / ChatGPT / DeepSeek as primary brain
-py .\init_company.py --brain claude_brain
+git clone https://github.com/un314/agent-company-os.git E:\agent-workspace\agent-company-os
+# Optional: clone sibling reusable skills & 89-project catalog for Search-First
+git clone https://github.com/un314/agent-projects-library.git E:\agent-workspace\agent-projects-library
 ```
 
-### 3. Run Doctor & All 13 Self-Tests
+### 2. Inspect the Module Map & Initialize Your Workspace
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\company_doctor.ps1 -Full
+cd E:\MyCompany\08_机房\工具\v0.3
+
+# Search all modules, inputs, outputs, logs, and cost tiers
+py .\company.py map
+py .\company.py map --query feishu
+
+# Initialize with default Google Gemini primary brain (or --brain claude_brain)
+py .\company.py init
+py .\company.py init --brain claude_brain
 ```
 
-Outputting `RESULT: ALL 13 TESTS PASSED` confirms the environment is ready. To connect mobile Feishu, add your Feishu bot webhook and allowlisted `open_id` values in the generated `company_config.local.json`.
+### 3. Run Self-Tests & Environment Doctor
+
+```powershell
+# Fast Python compile + closed-loop bus self-test (7/7 PASS)
+py .\company.py self-test
+
+# Full 6-point doctor + 13-test clean-room verification
+py .\company.py doctor -Full
+```
 
 ---
 
@@ -155,20 +166,14 @@ Outputting `RESULT: ALL 13 TESTS PASSED` confirms the environment is ready. To c
 * **More Brains & Protocol Adapters**: Native MCP integration for OpenAI Codex / Claude Code / DeepSeek-R1; richer `council` cross-review and arbitration workflows.
 * **More Collaboration Channels**: Complete adapters for WeCom (`wechat_work`), ClawChat / OpenClaw (`clawchat`), and Slack / Discord / Telegram.
 * **Cross-Platform & Observability**: Add `launchd` (macOS) and `systemd` (Linux) patrol/doctor scripts, plus a lightweight local web dashboard for three-pool status and task flow.
-* **Skill Vault Expansion**: Continuously codify parameterized, self-tested deterministic skill packages that pass the Rule-of-Three reuse gate.
 
 ---
 
 ## 7. Contributing
 
-Contributions from developers interested in multi-agent orchestration, low-cost automation workflows, and skill engineering are welcome:
-
 1. **Open an Issue**: Report cross-platform issues, request new channel/hand adapters, or propose multi-brain orchestration patterns.
-2. **Submit a Pull Request**:
-   * Add new channel adapters (e.g., WeCom, Discord, Telegram) or hand drivers;
-   * Contribute parameterized `SKILL.md` packages and deterministic scripts with self-test cases;
-   * Improve macOS / Linux compatibility scripts or bilingual documentation.
-3. **Security & Testing Requirements**: Never commit real API keys, tokens, webhook URLs, or `.local.json` local configs; new scripts must include test coverage and pass all checks in `run_self_test.ps1`.
+2. **Submit a Pull Request**: Keep zero-black-box transparency (`company.py map` updated), zero external Python dependencies, and full self-test coverage.
+3. **Security & Testing Requirements**: Never commit real API keys, tokens, webhook URLs, or `.local.json` local configs; `py company.py self-test --full` must pass.
 
 ---
 
