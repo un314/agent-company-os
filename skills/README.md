@@ -1,10 +1,20 @@
-# Agent Company OS 核心技能库
+﻿# 我的 Trae 技能库
 
-本仓库收录个人智能体公司编排系统（`un314/agent-company-os`）的 **4 个核心系统技能**；通用可复用技能（42 个）与开源项目索引（89 个）已独立迁至姊妹仓库 `un314/agent-projects-library`。
+本仓库备份本机 `C:\Users\dizey\.trae-cn\skills\` 下的全部技能，每个技能一个独立文件夹。
 
-## 核心技能清单
+## 技能清单
 
-- `agent-company-v03` — Agent Company OS (v0.5.0) portable toolkit: unified `company.py` entry & module map, one-shot init, three-pool switch, task ledger, self-managing closed-loop bus & Feishu bridge, Ollama compressor, sibling library scout, vault codifier, doctor and 13-test clean-room self check.
-- `feishu-task-dispatch` — 飞书指挥群三路由规则（线路 B）：收到白名单用户的「任务：…」消息时自动调用 `start_antigravity_task.ps1` 上行派单；收到口语化开关指令时自动调用 `hand_switch.py` 代点 brains/hands/channels 三池开关并推送飞书确认卡片；收到体检指令时运行 `company_doctor.ps1`。
+- `agent-company-v03` — Agent Company OS (v0.5.0) portable toolkit: unified company.py entry & module map, one-shot init, three-pool switch, task ledger, self-managing closed-loop bus & Feishu bridge, Ollama compressor, sibling library scout, vault codifier, doctor and 13-test clean-room self check.
+- `feishu-task-dispatch` — 飞书指挥群三路由规则（线路 B）：收到白名单用户的「任务：…」消息时自动调用 start_antigravity_task.ps1 上行派单；收到口语化开关指令（如「把腾讯关了」「开启 WorkBuddy」「把主脑换成 Claude」「暂停飞书推送」「看看现在开了哪些大脑和手」）时自动调用 hand_switch.py 代点 brains/hands/channels 三池开关并推送飞书确认卡片；收到「检测一下」「体检」「系统体检」「检查状态」时直接运行 company_doctor.ps1 并回报结果。严禁让用户手敲命令。
 - `overnight-watchdog` — Overnight batch-task watchdog and anti-livelock toolkit: Tier-0 progress/loop probe, intervention cap, KILL switch, manifest missing-item audit, and Worker/Watchdog prompt generator.
-- `tier0-ops-suite` — Agent-company Tier-0 deterministic ops suite: G2/G3 quality gate pre-check, multi-repo Git fleet status, exchange directory archiver/stale detector, and count auto-sync.
+- `tier0-ops-suite` — Agent-company Tier-0 deterministic ops suite: G2/G3 quality gate pre-check, multi-repo Git fleet status, exchange directory archiver/stale detector, and plugin-vault project registrar & count auto-sync.
+
+## 恢复方式（换电脑 / 重装）
+
+把需要的技能文件夹整体复制回 `C:\Users\dizey\.trae-cn\skills\` 即可，无需其他配置。
+
+## 同步机制
+
+- 本机新增技能 -> 自动复制进本仓库对应文件夹 -> 自动提交并推送到 GitHub
+- GitHub 上新增的技能文件夹 -> 自动复制回本机技能目录
+- 每天定时执行一次
