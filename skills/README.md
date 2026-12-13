@@ -1,6 +1,6 @@
-# 我的 Trae 技能库
+﻿# 我的 Trae 技能库
 
-本仓库备份本机 `C:\Users\dizey\.trae-cn\skills` 下的全部技能，每个技能一个独立文件夹。
+本仓库备份本机 `C:\Users\dizey\.trae-cn\skills\` 下的全部技能，每个技能一个独立文件夹。
 
 ## 技能清单
 
@@ -12,7 +12,7 @@
 
 ## 恢复方式（换电脑 / 重装）
 
-把需要的技能文件夹整体复制回 `C:\Users\dizey\.trae-cn\skills` 即可，无需其他配置。
+把需要的技能文件夹整体复制回 `C:\Users\dizey\.trae-cn\skills\` 即可，无需其他配置。
 
 ## 同步机制
 
