@@ -11,6 +11,7 @@
 - `oss-distill-synthesize` — 开源项目取其精华去其糟粕、多源融合进化与强制开源出处溯源规范。用于每日雷达筛选、项目评估、Fork二开与多项目融合。
 - `overnight-watchdog` — Overnight batch-task watchdog and anti-livelock toolkit: Tier-0 progress/loop probe, intervention cap, KILL switch, manifest missing-item audit, and Worker/Watchdog prompt generator.
 - `tier0-ops-suite` — Agent-company Tier-0 deterministic ops suite: G2/G3 quality gate pre-check, multi-repo Git fleet status, exchange directory archiver/stale detector, and plugin-vault project registrar & count auto-sync.
+- `trae-agent-team-rules` — 个人智能体公司三号手（TRAE CN AgentTeam 与飞书机器人 trae团队助理）的官方协作规范、分工边界、四条交接铁律、并发控制与飞书汇报协议。每次在 TRAE AgentTeam 启动团队任务、通过飞书派单或与主脑 Antigravity 协同交付时自动遵循。
 
 ## 恢复方式（换电脑 / 重装）
 
