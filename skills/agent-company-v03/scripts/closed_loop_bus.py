@@ -230,9 +230,9 @@ def _probe_live_activity(hand_name: str, window_sec: int = ACTIVE_PROBE_WINDOW_S
         try:
             ps_cmd = (
                 "$p = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | "
-                "Where-Object { $_.CommandLine -match 'antigravity_sdk_worker|claude_auto|deepseek_worker' -or $_.Name -match '^(Antigravity|language_server|ollama)$' }; "
+                "Where-Object { $_.CommandLine -match 'antigravity_sdk_worker|claude_auto|deepseek_worker' -or $_.Name -match '^(Antigravity|language_server|ollama)' }; "
                 "$sdk = @($p | Where-Object { $_.CommandLine -match 'antigravity_sdk_worker|deepseek_worker' }).Count; "
-                "$agy = @($p | Where-Object { $_.Name -match '^Antigravity$' }).Count; "
+                "$agy = @($p | Where-Object { $_.Name -match '^Antigravity(\\.exe)?$' }).Count; "
                 "$ls  = @($p | Where-Object { $_.Name -match '^language_server' }).Count; "
                 "Write-Output \"$sdk,$agy,$ls\""
             )
