@@ -39,8 +39,10 @@ HAND_SWITCH_SCRIPT = TOOL_DIR / "hand_switch.py"
 RUN_HIDDEN_VBS = TOOL_DIR / "run_hidden.vbs"
 SCHEDULED_TASK_NAME = "AgentCompany_ClosedLoopBus_v04"
 
-STALL_ALERT_TEXT = "⚠️ 任务超时未回执，请检查目标手是否卡死/报错"
+STALL_ALERT_TEXT = "⚠️ 已完成本机活性自检：目标手超时且未检测到活跃思考/执行信号"
+ACTIVE_PROBE_WINDOW_SECONDS = 300  # 5分钟内有对话写入/进程活动即视为正在思考或工作中
 STALL_COOLDOWN_SECONDS = 3600
+STALL_MAX_ALERTS = 1
 
 # (relative_dir_parts, globs, hand_id, kind)
 SCAN_RULES: tuple[tuple[tuple[str, ...], tuple[str, ...], str, str], ...] = (
@@ -180,6 +182,98 @@ def match_task_id(path: Path, tasks_by_id: dict[str, dict[str, Any]], tasks: lis
                 if pkg_token in str(entry.get("note", "")):
                     return str(task.get("id"))
     return None
+
+
+def _probe_live_activity(hand_name: str, window_sec: int = ACTIVE_PROBE_WINDOW_SECONDS) -> dict[str, Any]:
+    """发超时告警前强制执行本机真实活性探针（0 AI 算力）：
+    检查 Antigravity 对话库/脑目录最新写入时间、SDK worker 活跃进程、以及交换区最新写入。
+    只要确认目标手仍在深度思考或忙碌工作中，就严禁发误报告警把老板叫过来看电脑。
+    """
+    now_ts = time.time()
+    evidence: list[str] = []
+    is_active = False
+
+    # 1. 检查 Antigravity 对话库与日志最新写入（判断是否正在思考/流式输出/调工具）
+    user_home = Path.home()
+    probe_dirs = [
+        user_home / ".gemini" / "antigravity" / "conversations",
+        user_home / ".gemini" / "antigravity" / "brain",
+    ]
+    newest_age: float | None = None
+    newest_name = ""
+    for pdir in probe_dirs:
+        if not pdir.exists():
+            continue
+        try:
+            for item in pdir.iterdir():
+                try:
+                    mtime = item.stat().st_mtime
+                    age = max(0.0, now_ts - mtime)
+                    if newest_age is None or age < newest_age:
+                        newest_age = age
+                        newest_name = item.name
+                except OSError:
+                    continue
+        except OSError:
+            continue
+
+    if newest_age is not None and newest_age <= window_sec:
+        is_active = True
+        evidence.append(f"Antigravity 会话/大脑 {int(newest_age)} 秒前仍有写入（正在思考或执行工具）")
+    elif newest_age is not None:
+        evidence.append(f"Antigravity 最近写入距今 {int(newest_age // 60)} 分钟")
+    else:
+        evidence.append("未找到 Antigravity 本地会话文件")
+
+    # 2. 检查是否正在运行 antigravity_sdk_worker 或目标手活跃进程（Windows）
+    if os.name == "nt":
+        try:
+            ps_cmd = (
+                "$p = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | "
+                "Where-Object { $_.CommandLine -match 'antigravity_sdk_worker|claude_auto|deepseek_worker' -or $_.Name -match '^(Antigravity|language_server|ollama)$' }; "
+                "$sdk = @($p | Where-Object { $_.CommandLine -match 'antigravity_sdk_worker|deepseek_worker' }).Count; "
+                "$agy = @($p | Where-Object { $_.Name -match '^Antigravity$' }).Count; "
+                "$ls  = @($p | Where-Object { $_.Name -match '^language_server' }).Count; "
+                "Write-Output \"$sdk,$agy,$ls\""
+            )
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_cmd],
+                capture_output=True,
+                text=True,
+                timeout=8,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            parts = (res.stdout or "").strip().split(",")
+            if len(parts) == 3:
+                sdk_cnt, agy_cnt, ls_cnt = int(parts[0] or 0), int(parts[1] or 0), int(parts[2] or 0)
+                if sdk_cnt > 0:
+                    is_active = True
+                    evidence.append(f"后台仍有 {sdk_cnt} 个 SDK/Worker 进程正在执行")
+                evidence.append(f"Antigravity 进程={agy_cnt}，language_server={ls_cnt}")
+        except Exception:  # noqa: BLE001
+            pass
+
+    # 3. 检查交换区近 5 分钟是否有新产出
+    ex_dir = COMPANY_HOME / "_交换区"
+    if ex_dir.exists():
+        ex_newest: float | None = None
+        for f in ex_dir.rglob("*.md"):
+            try:
+                age = max(0.0, now_ts - f.stat().st_mtime)
+                if ex_newest is None or age < ex_newest:
+                    ex_newest = age
+            except OSError:
+                continue
+        if ex_newest is not None and ex_newest <= window_sec:
+            is_active = True
+            evidence.append(f"交换区 {int(ex_newest)} 秒前有新回执写入")
+
+    return {
+        "is_active": is_active,
+        "hand": hand_name,
+        "window_sec": window_sec,
+        "evidence": evidence,
+    }
 
 
 def invoke_feishu_notify(
@@ -545,15 +639,23 @@ def run_sweep(
             continue
 
         prev_alert = stale_alerts.get(tid)
+        prev_count = 0
         if isinstance(prev_alert, dict):
-            last_epoch = float(prev_alert.get("last_alert_epoch") or 0.0)
-            if (current_epoch - last_epoch) < STALL_COOLDOWN_SECONDS:
-                continue
+            prev_ref_ts = str(prev_alert.get("ref_ts") or "")
+            if not prev_ref_ts or prev_ref_ts == str(ref_ts):
+                prev_count = int(prev_alert.get("alert_count") or 1)
+                if prev_count >= STALL_MAX_ALERTS:
+                    continue
+                last_epoch = float(prev_alert.get("last_alert_epoch") or 0.0)
+                if (current_epoch - last_epoch) < STALL_COOLDOWN_SECONDS:
+                    continue
 
         if init_baseline:
             stale_alerts[tid] = {
                 "last_alert_epoch": current_epoch,
                 "last_alert_at": now_iso(),
+                "ref_ts": str(ref_ts),
+                "alert_count": STALL_MAX_ALERTS,
                 "status": status,
                 "elapsed_minutes": round(elapsed_min, 1),
                 "baseline": True,
@@ -564,10 +666,31 @@ def run_sweep(
         hand_name = str(task.get("hand") or "-")
         task_title = str(task.get("title") or tid)
         task_risk = str(task.get("risk") or "L1")
+
+        # 发超时告警前强制执行本机真实活性探针：正在思考/执行中则抑制误报，严禁骚扰老板亲自查看
+        probe = _probe_live_activity(hand_name)
+        probe_line = "；".join(probe.get("evidence") or ["无探针数据"])
+        if probe.get("is_active"):
+            stale_detections.append(
+                {
+                    "task_id": tid,
+                    "title": task_title,
+                    "hand": hand_name,
+                    "status": status,
+                    "elapsed_minutes": round(elapsed_min, 1),
+                    "suppressed_active": True,
+                    "probe_evidence": probe_line,
+                    "notify_ok": False,
+                }
+            )
+            continue
+
         summary_text = (
             f"{STALL_ALERT_TEXT}\n"
+            f"本机探针核查：{probe_line}\n"
             f"已静默时长：{int(elapsed_min)} 分钟（SLA 阈值：{stale_minutes:g} 分钟）\n"
-            f"最后更新：{ref_ts}"
+            f"最后更新：{ref_ts}\n"
+            f"（本任务仅提醒 {STALL_MAX_ALERTS} 次，不再重复刷屏；若已结束请将台账改为 delivered/cancelled）"
         )
 
         notify_ok = True
@@ -575,7 +698,7 @@ def run_sweep(
         if not dry_run:
             notify_ok, notify_detail = invoke_feishu_notify(
                 config_path=config_path,
-                event="approval",
+                event="stale",
                 task_id=tid,
                 title=task_title,
                 risk=task_risk,
@@ -589,6 +712,8 @@ def run_sweep(
                 stale_alerts[tid] = {
                     "last_alert_epoch": current_epoch,
                     "last_alert_at": now_iso(),
+                    "ref_ts": str(ref_ts),
+                    "alert_count": prev_count + 1,
                     "status": status,
                     "elapsed_minutes": round(elapsed_min, 1),
                 }
@@ -1267,6 +1392,24 @@ def run_self_test() -> int:
         )
         ok_b4 = s4_code == 0 and len(s4_res.get("new_receipts", [])) == 1
         checks.append(("sweep_retriggers_on_modified_file", ok_b4, f"receipts={len(s4_res.get('new_receipts', []))}"))
+
+        # (b5) Even after cooldown expires, capped stale task does NOT spam again
+        st_data = load_seen_state(state_path)
+        if "TASK-20261209-02" in st_data["stale_alerts"]:
+            st_data["stale_alerts"]["TASK-20261209-02"]["last_alert_epoch"] = 0.0
+            atomic_write_json(state_path, st_data)
+        s5_code, s5_res = run_sweep(
+            exchange_dir=exchange_dir,
+            ledger_path=ledger_path,
+            board_path=board_path,
+            config_path=cfg_path,
+            state_path=state_path,
+            review_dir=review_dir,
+            stale_minutes=20.0,
+            dry_run=True,
+        )
+        ok_b5 = s5_code == 0 and len(s5_res.get("stale_tasks", [])) == 0
+        checks.append(("sweep_stall_alert_capped_no_spam", ok_b5, f"stale={len(s5_res.get('stale_tasks', []))}"))
 
     all_ok = True
     for name, ok, detail in checks:
