@@ -4,11 +4,12 @@
 实现方式（方案 A，零新增密钥）：
   - 复用本机已授权的 lark-cli 机器人身份（长连接 WebSocket 事件总线），
     消费 ``im.message.receive_v1`` 实时接收白名单用户发来的私聊/群聊文本；
-  - 按三条路由分流：
-      1) ``任务：...``           -> start_antigravity_task.ps1 派单
-      2) 含 量化/行情/日报       -> 个人量化系统 cli.py report --sector cn_etf
-      3) 含 体检/检测一下/检查状态 -> company_doctor.ps1
-      4) 其它                    -> deepseek_worker.py 轻问答
+  - 按四条路由分流：
+      1) ``任务：...`` 或自然语言工程/哈基米派单 -> start_antigravity_task.ps1 派单
+      2) 含 量化/行情/日报                   -> 个人量化系统 cli.py report --sector cn_etf
+      3) 含 体检/检测一下/检查状态             -> company_doctor.ps1
+      4) 其它                                -> deepseek_worker.py 轻问答
+  - 所有已授权对话追加写入 ``_同步/feishu_chat_inbox.jsonl``，供本机 Antigravity 共享上下文；
   - 处理结果通过机器人回发到原会话，完成双向对话。
 
 安全：
@@ -26,8 +27,10 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -46,14 +49,137 @@ STATE_DIR = COMPANY_HOME / "_同步"
 SEEN_PATH = STATE_DIR / "feishu_bridge_seen.json"
 PID_PATH = STATE_DIR / "feishu_bridge.pid"
 HEARTBEAT_PATH = STATE_DIR / "feishu_bridge_heartbeat.json"
+CHAT_INBOX_PATH = STATE_DIR / "feishu_chat_inbox.jsonl"
+GEMINI_USAGE_PATH = STATE_DIR / "gemini_daily_usage.json"
+
+PING_COMMANDS = {"ping", "/ping", "自测", "桥接自测"}
+DOCTOR_KEYWORDS = ("体检", "检测一下", "系统体检", "检查状态")
+QUANT_KEYWORDS = ("量化", "行情", "日报")
+TASK_ESCALATION_KEYWORDS = (
+    "找哈基米",
+    "转哈基米",
+    "给哈基米",
+    "帮我改",
+    "修改代码",
+    "推到github",
+    "推上github",
+    "推到 github",
+    "推上 github",
+    "帮我写",
+    "操作电脑",
+    "部署",
+    "拉起服务",
+    "立项",
+    "建目录",
+    "建文件夹",
+    "新建文件夹",
+    "商业计划书",
+    "落盘",
+    "工作区文件",
+    "反重力",
+    "派给",
+    "交给",
+    "blender",
+)
+
+# 自然语言口语任务意图识别（无需手打「任务：」前缀即可自动转交主脑执行）
+_NATURAL_TASK_INTENT_RE = re.compile(
+    r"(?:"
+    r"(?:给你|发你|安排|下达|派个|发个)\s*(?:一个)?\s*任务"
+    r"|(?:继续|直接|立刻|马上|现在|抓紧|照这个|按这个|按你说的).{0,10}(?:推进|执行|做完|完成|处理|落地|修复|升级|整理|清理|解决|跑完|走完)"
+    r"|(?:帮我|给我|替我|请|麻烦).{0,12}(?:修复|排查|升级|安装|卸载|清理|整理|删除|新建|创建|修改|改一下|写一个|运行|执行|查一下|检查|部署|重启|同步|解决|推进|做完|搞定|处理)"
+    r"|把(?:整个|这个|上面|这些|所有).{0,14}(?:推进|走完|做完|完成|清理|整理|修复|解决|升级|搞定|删掉|扔掉)"
+    r")",
+    re.I,
+)
+
+HAND_EXCHANGE_SUBDIRS = {
+    "dsh": "DSH-运营",
+    "trae": "Trae-工程",
+    "workbuddy": "WorkBuddy-办公",
+    "scripts": "Scripts-脚本",
+}
 
 EVENT_KEY = "im.message.receive_v1"
-DEFAULT_SYSTEM_PROMPT = (
-    "你是个人智能体公司的值班助理。回答简洁、中文、可直接执行；"
-    "不要输出任何密钥、令牌或内部配置；涉及高风险操作先给出确认建议。"
+SYSTEM_PROMPT = (
+    "你是阿洋的私人智能体公司值班助理哈基米。回答简洁、中文、可直接执行；"
+    "不要输出任何密钥、令牌或内部配置；涉及高风险操作先给出确认建议。\n"
+    "【权限硬边界（严禁伪执行幻觉）】\n"
+    "1. 当前纯文本 chat 对话路由本身【没有】本机文件系统写入、建目录、改代码或桌面软件操控权限，也无法直接启动本机后台执行。\n"
+    "2. 【严禁】口头承诺或谎称“我已建好文件夹 / 我已落盘 / 我已发给反重力 / 我立刻写入”。\n"
+    "3. 凡涉及建目录、立项、写项目文件/商业计划书、操作桌面软件（如 Blender）或派给反重力/Trae/DSH/WorkBuddy/脚本等执行手的操作：\n"
+    "   - 若消息未命中派单路由，必须如实说明当前纯文本对话无本机落盘与执行权限，需由对应执行手处理；\n"
+    "   - 引导阿洋改用明确派单前缀重新发送（如 `任务: ...`、`立项: ...`、`交给反重力: ...`、`交给dsh: ...`、`交给trae: ...`、`交给workbuddy: ...`、`交给脚本: ...`）。"
 )
+QUANT_DIR = Path(r"D:\工作区文件\个人量化趋势研究系统")
+DEFAULT_RELATIONSHIP_MEMORY_DIR = Path(r"D:\工作区文件\5-情感记忆与关系状态系统")
+MEMORY_AGENT_ID = "hakimi"
+MEMORY_USER_ID = "boss"
+MEMORY_PROJECT = "global"
+RECENT_CHAT_TURNS = 6
 MAX_REPLY_CHARS = 3500
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+GEMINI_PRO_KEYWORDS = (
+    "规划",
+    "方案",
+    "商业计划",
+    "架构",
+    "分析",
+    "策略",
+    "复盘",
+    "取舍",
+    "定位",
+    "对比",
+    "评估",
+)
+DEFAULT_GEMINI_CONFIG: dict[str, Any] = {
+    "enabled": True,
+    "api_key": "",
+    "flash_model": "gemini-2.5-flash",
+    "pro_model": "gemini-2.5-pro",
+    "daily_call_limit": 200,
+    "use_clash_proxy": True,
+    "timeout_sec": 35,
+}
+_gemini_usage_lock = threading.Lock()
+_ledger_lock = threading.Lock()
+SDK_WORKER_TIMEOUT_SEC = 180
+_HIGH_RISK_TASK_RE = re.compile(
+    r"(?:rm\s+-rf|Remove-Item\b.*-Recurse|format\s+[a-z]:|格式化(?:磁盘|硬盘|C盘|D盘)|"
+    r"del\s+/[sqf]|rd\s+/s|git\s+push\s+(?:--force|-f)|推送密钥|泄露密钥|"
+    r"转账|付款|支付|真实下单|真实买入|删库|清空目录)",
+    re.I,
+)
+
+_MEMORY_MCP_BRIDGE_JS = """
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const payload = JSON.parse(fs.readFileSync(0, 'utf8'));
+const root = payload.memoryDir;
+const { Store, loadConfig } = await import(pathToFileURL(path.join(root, 'src', 'index.js')).href);
+const { createMcpHandler } = await import(pathToFileURL(path.join(root, 'src', 'mcp', 'server.js')).href);
+
+const cfg = loadConfig();
+if (payload.dbPath) {
+  cfg.storage.dbPath = path.resolve(payload.dbPath);
+}
+const store = new Store(cfg.storage.dbPath);
+try {
+  const handle = createMcpHandler({ store, cfg });
+  const resp = await handle({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: payload.tool, arguments: payload.args || {} },
+  });
+  process.stdout.write(JSON.stringify(resp?.result ?? {}));
+} finally {
+  store.close();
+}
+""".strip()
 
 _stop = threading.Event()
 _child_lock = threading.Lock()
@@ -94,8 +220,10 @@ def log(message: str) -> None:
 def sanitize(text: str) -> str:
     """脱敏：open_id、常见密钥形态一律不明文外发/落盘。"""
     text = re.sub(r"ou_[0-9a-fA-F]{16,}", "ou_***", text)
-    text = re.sub(r"(?i)(app_secret|webhook|api_key|token)\s*[=:]\s*\S+", r"\1=***", text)
+    text = re.sub(r"(?i)(app_secret|secret|webhook|api_key|x-goog-api-key|token)\s*[=:]\s*\S+", r"\1=***", text)
     text = re.sub(r"(?i)api key:\s*\S+", "api key: ***", text)
+    text = re.sub(r"\bsk-[A-Za-z0-9_-]{16,}", "sk-***", text)
+    text = re.sub(r"\bAIza[0-9A-Za-z_-]{20,}", "AIza***", text)
     return text
 
 
@@ -141,11 +269,36 @@ def resolve_powershell() -> str:
     return shutil.which("powershell") or "powershell"
 
 
-def run_cmd(args: list[str], timeout: int, cwd: Path | None = None) -> tuple[int, str, str]:
+def resolve_node() -> str | None:
+    env = os.environ.get("NODE_EXE", "").strip()
+    if env and Path(env).exists():
+        return env
+    found = shutil.which("node")
+    if found:
+        return found
+    candidates = [
+        Path.home() / "AppData" / "Local" / "Programs" / "nodejs" / "node.exe",
+        Path(r"C:\Program Files\nodejs\node.exe"),
+        Path(r"C:\Program Files (x86)\nodejs\node.exe"),
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
+def run_cmd(
+    args: list[str],
+    timeout: int,
+    cwd: Path | None = None,
+    *,
+    input_text: str | None = None,
+) -> tuple[int, str, str]:
     try:
         proc = subprocess.run(
             args,
             cwd=str(cwd) if cwd else None,
+            input=input_text,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -211,6 +364,354 @@ def load_seen() -> list[str]:
 
 def save_seen(seen: list[str]) -> None:
     write_json(SEEN_PATH, {"updated_at": now_text(), "message_ids": seen[-500:]})
+
+
+def append_chat_inbox(sync_dir: Path | str, record: dict[str, Any]) -> Path:
+    """追加写入一条已脱敏的飞书结构化对话记录（UTF-8 JSONL）。"""
+    target = Path(sync_dir) / "feishu_chat_inbox.jsonl"
+    payload = {
+        "ts": sanitize(str(record.get("ts") or now_text())),
+        "message_id": sanitize(str(record.get("message_id") or "")),
+        "chat_id": sanitize(str(record.get("chat_id") or "")),
+        "route": sanitize(str(record.get("route") or "")),
+        "user_text": sanitize(str(record.get("user_text") or "")),
+        "reply_text": sanitize(str(record.get("reply_text") or "")),
+    }
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        log(f"[WARN] 写入对话收件箱失败：{exc}")
+    return target
+
+
+# --------------------------------------------------------------------------- #
+# 情感记忆与关系状态联动（relationship-memory）
+# --------------------------------------------------------------------------- #
+def resolve_memory_paths(config: dict[str, Any] | None = None) -> tuple[Path | None, Path | None]:
+    """解析 relationship-memory 目录与 SQLite 库路径；不存在则返回 (None, None)。"""
+    cfg = config if isinstance(config, dict) else {}
+    raw_dir = os.environ.get("RELATIONSHIP_MEMORY_DIR", "").strip() or str(
+        cfg.get("relationship_memory_dir") or ""
+    ).strip()
+
+    memory_dir: Path | None = None
+    if raw_dir:
+        cand = Path(raw_dir).expanduser()
+        resolved = cand.resolve() if cand.is_absolute() else paths_util.resolve_company_path(raw_dir)
+        if resolved.is_dir() and (resolved / "src" / "mcp" / "server.js").exists():
+            memory_dir = resolved
+    elif DEFAULT_RELATIONSHIP_MEMORY_DIR.is_dir() and (
+        DEFAULT_RELATIONSHIP_MEMORY_DIR / "src" / "mcp" / "server.js"
+    ).exists():
+        memory_dir = DEFAULT_RELATIONSHIP_MEMORY_DIR
+
+    if memory_dir is None:
+        return None, None
+
+    raw_db = os.environ.get("RELATIONSHIP_MEMORY_DB", "").strip() or str(
+        cfg.get("relationship_memory_db") or ""
+    ).strip()
+    if raw_db:
+        db_cand = Path(raw_db).expanduser()
+        if db_cand.is_absolute():
+            memory_db = db_cand
+        elif (memory_dir / db_cand).exists():
+            memory_db = (memory_dir / db_cand).resolve()
+        else:
+            memory_db = paths_util.resolve_company_path(raw_db)
+    else:
+        memory_db = memory_dir / "data" / "relationship-memory.db"
+
+    return memory_dir, memory_db
+
+
+def _invoke_memory_tool(
+    memory_dir: Path,
+    memory_db: Path,
+    tool_name: str,
+    arguments: dict[str, Any],
+    timeout: int,
+) -> tuple[bool, str]:
+    node_exe = resolve_node()
+    if not node_exe:
+        return False, "node 可执行文件未找到"
+
+    payload = json.dumps(
+        {
+            "memoryDir": str(memory_dir),
+            "dbPath": str(memory_db),
+            "tool": tool_name,
+            "args": arguments,
+        },
+        ensure_ascii=False,
+    )
+    code, out, err = run_cmd(
+        [node_exe, "--input-type=module", "-e", _MEMORY_MCP_BRIDGE_JS],
+        timeout=timeout,
+        cwd=memory_dir,
+        input_text=payload,
+    )
+    if code != 0:
+        detail = (err or out).strip()[:240]
+        return False, f"exit={code} {detail}"
+
+    try:
+        result = json.loads(out)
+    except json.JSONDecodeError as exc:
+        return False, f"JSON 解析失败: {exc}"
+
+    content = result.get("content") or []
+    text = "\n".join(
+        str(item.get("text") or "")
+        for item in content
+        if isinstance(item, dict) and item.get("text")
+    ).strip()
+    if result.get("isError"):
+        return False, text[:240] or "tool returned isError"
+    return True, text
+
+
+def _read_recent_chat_turns(inbox_path: Path, limit: int = RECENT_CHAT_TURNS) -> str:
+    if limit <= 0 or not inbox_path.exists():
+        return ""
+    try:
+        size = inbox_path.stat().st_size
+        with inbox_path.open("rb") as fh:
+            if size > 262_144:
+                fh.seek(-262_144, os.SEEK_END)
+                raw_bytes = fh.read()
+                nl = raw_bytes.find(b"\n")
+                if nl >= 0:
+                    raw_bytes = raw_bytes[nl + 1 :]
+            else:
+                raw_bytes = fh.read()
+        lines = raw_bytes.decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+
+    turns: list[dict[str, str]] = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            item = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("route") or "") == "ping":
+            continue
+        user_text = sanitize(str(item.get("user_text") or "")).replace("\n", " ").strip()
+        reply_text = sanitize(str(item.get("reply_text") or "")).replace("\n", " ").strip()
+        if not user_text and not reply_text:
+            continue
+        if len(user_text) > 180:
+            user_text = user_text[:179] + "…"
+        if len(reply_text) > 240:
+            reply_text = reply_text[:239] + "…"
+        turns.append(
+            {
+                "ts": sanitize(str(item.get("ts") or "")).strip(),
+                "user": user_text,
+                "reply": reply_text,
+            }
+        )
+
+    recent = turns[-limit:]
+    if not recent:
+        return ""
+    formatted = [f"【近期飞书对话（最近 {len(recent)} 轮）】"]
+    for t in recent:
+        prefix = f"[{t['ts']}] " if t["ts"] else ""
+        formatted.append(f"- {prefix}阿洋：{t['user']}｜哈基米：{t['reply']}")
+    return "\n".join(formatted)
+
+
+def _normalize_recall_query(query: str) -> str:
+    cleaned = sanitize(query or "").strip()
+    if not cleaned:
+        return ""
+    tokens = [part.strip() for part in re.split(r"[，。！？、；：“”‘’（）()\[\]{}\s]+", cleaned) if part.strip()]
+    if not tokens:
+        return cleaned[:80]
+    joined = " ".join(tokens)
+    return joined[:120]
+
+
+def recall_work_memories(
+    config: dict[str, Any] | None = None,
+    query: str = "",
+    *,
+    limit: int = 3,
+    timeout: int = 6,
+) -> str:
+    """只读召回与当前消息相关的跨项目工作记忆；不可用或无匹配时降级为空字符串。"""
+    norm_query = _normalize_recall_query(query)
+    if not norm_query:
+        return ""
+    try:
+        memory_dir, memory_db = resolve_memory_paths(config)
+        if memory_dir is None or memory_db is None or not memory_db.exists():
+            return ""
+        ok, text = _invoke_memory_tool(
+            memory_dir,
+            memory_db,
+            "memory_recall",
+            {
+                "query": norm_query,
+                "agentId": MEMORY_AGENT_ID,
+                "userId": MEMORY_USER_ID,
+                "limit": max(1, int(limit)),
+            },
+            timeout=timeout,
+        )
+        if not ok:
+            log(f"[WARN] 召回 relationship-memory 工作记忆失败：{text}")
+            return ""
+        cleaned = (text or "").strip()
+        if not cleaned or cleaned == "No matching work memories found.":
+            return ""
+        return cleaned
+    except Exception as exc:  # noqa: BLE001
+        log(f"[WARN] 召回 relationship-memory 工作记忆异常：{exc}")
+        return ""
+
+
+def record_work_memory(
+    config: dict[str, Any] | None,
+    kind: str,
+    title: str,
+    content: str,
+    project: str = MEMORY_PROJECT,
+    tags: list[str] | None = None,
+    importance: float = 0.7,
+    timeout: int = 6,
+) -> bool:
+    """向 relationship-memory 写入一条工作记忆（失败静默告警，不阻塞回复）。"""
+    clean_title = sanitize(title or "").strip()[:120]
+    clean_content = sanitize(content or "").strip()[:2000]
+    if not clean_title or not clean_content:
+        return False
+    try:
+        memory_dir, memory_db = resolve_memory_paths(config)
+        if memory_dir is None or memory_db is None or not memory_db.exists():
+            return False
+        args: dict[str, Any] = {
+            "mode": "work",
+            "agentId": MEMORY_AGENT_ID,
+            "userId": MEMORY_USER_ID,
+            "project": sanitize(project or MEMORY_PROJECT).strip() or MEMORY_PROJECT,
+            "kind": kind,
+            "title": clean_title,
+            "content": clean_content,
+            "importance": float(importance),
+        }
+        if tags:
+            clean_tags = [sanitize(str(t)).strip() for t in tags if str(t).strip()]
+            if clean_tags:
+                args["tags"] = clean_tags
+        ok, detail = _invoke_memory_tool(
+            memory_dir,
+            memory_db,
+            "memory_record",
+            args,
+            timeout=timeout,
+        )
+        if not ok:
+            log(f"[WARN] 写入 relationship-memory 工作记忆失败：{detail}")
+            return False
+        return True
+    except Exception as exc:  # noqa: BLE001
+        log(f"[WARN] 写入 relationship-memory 工作记忆异常：{exc}")
+        return False
+
+
+def load_memory_boot_card(
+    config: dict[str, Any] | None = None,
+    timeout: int = 6,
+    *,
+    query: str = "",
+) -> str:
+    """加载哈基米关系记忆启动卡 + 按需工作记忆召回 + 最近 6 轮飞书对话；不可用或超时时优雅降级返回空字符串。"""
+    blocks: list[str] = []
+    try:
+        memory_dir, memory_db = resolve_memory_paths(config)
+        if memory_dir is not None and memory_db is not None and memory_db.exists():
+            ok, boot_text = _invoke_memory_tool(
+                memory_dir,
+                memory_db,
+                "employee_boot",
+                {
+                    "agentId": MEMORY_AGENT_ID,
+                    "userId": MEMORY_USER_ID,
+                    "project": MEMORY_PROJECT,
+                },
+                timeout=timeout,
+            )
+            if ok and boot_text:
+                blocks.append(boot_text)
+            elif not ok:
+                log(f"[WARN] 读取 relationship-memory 启动卡失败：{boot_text}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"[WARN] 读取 relationship-memory 启动卡异常：{exc}")
+
+    if query.strip():
+        recalled = recall_work_memories(config, query, limit=3, timeout=timeout)
+        if recalled:
+            blocks.append(f"【按需召回的跨项目工作记忆】\n{recalled}")
+
+    try:
+        recent_block = _read_recent_chat_turns(CHAT_INBOX_PATH, limit=RECENT_CHAT_TURNS)
+        if recent_block:
+            blocks.append(recent_block)
+    except Exception as exc:  # noqa: BLE001
+        log(f"[WARN] 读取近期飞书对话失败：{exc}")
+
+    return "\n\n".join(blocks).strip()
+
+
+def record_memory_interaction(
+    config: dict[str, Any] | None,
+    user_text: str,
+    timeout: int = 6,
+    *,
+    assistant_text: str = "",
+) -> bool:
+    """将已授权的飞书对话轮次写入 relationship-memory（失败静默告警，不影响飞书回复）。"""
+    cleaned = (user_text or "").strip()
+    if not cleaned or _is_ping(cleaned):
+        return False
+    try:
+        memory_dir, memory_db = resolve_memory_paths(config)
+        if memory_dir is None or memory_db is None or not memory_db.exists():
+            return False
+        args: dict[str, Any] = {
+            "mode": "interaction",
+            "agentId": MEMORY_AGENT_ID,
+            "userId": MEMORY_USER_ID,
+            "project": MEMORY_PROJECT,
+            "userText": sanitize(cleaned),
+        }
+        cleaned_reply = sanitize(assistant_text or "").strip()
+        if cleaned_reply:
+            args["assistantText"] = cleaned_reply[:1200]
+        ok, detail = _invoke_memory_tool(
+            memory_dir,
+            memory_db,
+            "memory_record",
+            args,
+            timeout=timeout,
+        )
+        if not ok:
+            log(f"[WARN] 写入 relationship-memory 交互记录失败：{detail}")
+            return False
+        return True
+    except Exception as exc:  # noqa: BLE001
+        log(f"[WARN] 写入 relationship-memory 交互记录异常：{exc}")
+        return False
 
 
 class Heartbeat:
@@ -294,10 +795,232 @@ def _extract(pattern: str, text: str) -> str:
     return match.group(1).strip() if match else ""
 
 
-def handle_task(body: str, sender: str, *, dry_run: bool = False) -> str:
-    risk = _extract(r"(?:风险|risk)\s*[:：]\s*(L[1-3])", body).upper() or "L1"
-    checklist = _extract(r"检查项\s*[:：]\s*(.+)", body)
+_TASK_PREFIX_PATTERNS: tuple[tuple[re.Pattern[str], str, bool], ...] = (
+    (re.compile(r"^(?:交给|派给)?\s*dsh\s*[:：]\s*(.*)$", re.I | re.S), "dsh", False),
+    (re.compile(r"^(?:交给|派给)?\s*trae\s*[:：]\s*(.*)$", re.I | re.S), "trae", False),
+    (re.compile(r"^(?:交给|派给)?\s*workbuddy\s*[:：]\s*(.*)$", re.I | re.S), "workbuddy", False),
+    (re.compile(r"^(?:交给|派给)?\s*(?:脚本|scripts)\s*[:：]\s*(.*)$", re.I | re.S), "scripts", False),
+    (re.compile(r"^(?:交给反重力|转交反重力|派给反重力|反重力|任务|执行|直接做)\s*[:：]\s*(.*)$", re.I | re.S), "antigravity_brain", False),
+    (re.compile(r"^(立项)\s*[:：]\s*(.*)$", re.I | re.S), "antigravity_brain", True),
+)
+_MEMORY_PREFIX_RE = re.compile(r"^(?:记住|记一下)\s*[:：]\s*(.*)$", re.I | re.S)
 
+
+def split_task_target(text: str) -> tuple[str, str, bool]:
+    """解析任务前缀与目标手，返回 (target_hand, cleaned_body, has_explicit_prefix)。"""
+    stripped = (text or "").strip()
+    for pattern, hand, keep_tag in _TASK_PREFIX_PATTERNS:
+        m = pattern.match(stripped)
+        if not m:
+            continue
+        if keep_tag:
+            tag = m.group(1).strip()
+            rest = m.group(2).strip()
+            return hand, (f"{tag}：{rest}" if rest else ""), True
+        return hand, m.group(1).strip(), True
+    return "antigravity_brain", stripped, False
+
+
+def parse_target_hand(text: str) -> str:
+    """解析飞书指令对应的目标执行手 ID。"""
+    hand, _, _ = split_task_target(text)
+    return hand
+
+
+def _has_explicit_memory_prefix(stripped: str) -> tuple[bool, str]:
+    m = _MEMORY_PREFIX_RE.match(stripped)
+    if not m:
+        return False, ""
+    return True, m.group(1).strip()
+
+
+def _short_title(text: str, max_len: int = 24) -> str:
+    cleaned = re.sub(r"(?:风险|risk)\s*[:：]\s*L[1-3]", "", text or "", flags=re.I)
+    cleaned = re.sub(r"检查项\s*[:：]\s*.+", "", cleaned)
+    first_line = next((ln.strip() for ln in cleaned.splitlines() if ln.strip()), "")
+    compact = re.sub(r"\s+", " ", first_line).strip(" ：:，,。.!！?？")
+    if not compact:
+        return "飞书派单任务"
+    return compact[:max_len] if len(compact) > max_len else compact
+
+
+def _safe_filename_part(value: str, max_len: int = 24) -> str:
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f\s]+', "_", (value or "").strip())
+    cleaned = cleaned.strip("._-")
+    if not cleaned:
+        return "task"
+    return cleaned[:max_len].rstrip("._-") or "task"
+
+
+def _resolve_hand_pkg_dir(hand: str, cfg: dict[str, Any]) -> Path:
+    hands_cfg = cfg.get("hands") if isinstance(cfg, dict) else {}
+    hand_meta = hands_cfg.get(hand) if isinstance(hands_cfg, dict) else {}
+    raw_dir = str(hand_meta.get("exchange_dir") or "").strip() if isinstance(hand_meta, dict) else ""
+    if raw_dir:
+        base_dir = paths_util.resolve_company_path(raw_dir)
+    else:
+        subdir = HAND_EXCHANGE_SUBDIRS.get(hand, hand)
+        base_dir = COMPANY_HOME / "_交换区" / subdir
+    if hand == "dsh" and base_dir.name == "DSH-运营":
+        return base_dir / "_收件"
+    return base_dir
+
+
+def _build_pkg_markdown(
+    *,
+    hand: str,
+    title: str,
+    risk: str,
+    sender: str,
+    body: str,
+    checklist: str,
+) -> str:
+    if checklist:
+        items = [part.strip() for part in checklist.split(";") if part.strip()]
+        checklist_block = "\n".join(f"- [ ] {item}" for item in items) if items else "- [ ] 按任务要求完成并自检"
+    else:
+        checklist_block = "- [ ] 按任务要求完成并自检"
+    return (
+        f"# 飞书派单工单包：{title}\n\n"
+        f"- **目标执行手**：`{hand}`\n"
+        f"- **风险等级**：`{risk}`\n"
+        f"- **发件人**：`{sanitize(sender) or '未指定'}`\n"
+        f"- **创建时间**：`{now_text()}`\n"
+        f"- **派单来源**：`feishu_bridge`\n\n"
+        f"## 任务内容\n{sanitize(body)}\n\n"
+        f"## 检查项（Checklist）\n{checklist_block}\n"
+    )
+
+
+def _dispatch_hand_pkg(
+    *,
+    hand: str,
+    body: str,
+    risk: str,
+    checklist: str,
+    sender: str,
+    dry_run: bool,
+    cfg: dict[str, Any],
+) -> str:
+    title = _short_title(body)
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    pkg_name = f"PKG-{ts}_{_safe_filename_part(title)}.md"
+    pkg_content = _build_pkg_markdown(
+        hand=hand,
+        title=title,
+        risk=risk,
+        sender=sender,
+        body=body,
+        checklist=checklist,
+    )
+    bus_script = TOOL_DIR / "closed_loop_bus.py"
+
+    if dry_run:
+        with tempfile.TemporaryDirectory(prefix="feishu_pkg_dryrun_") as tmp_dir:
+            pkg_path = Path(tmp_dir) / pkg_name
+            pkg_path.write_text(pkg_content, encoding="utf-8")
+            cmd = [
+                resolve_py(),
+                str(bus_script),
+                "dispatch",
+                "--hand",
+                hand,
+                "--title",
+                title,
+                "--pkg",
+                str(pkg_path),
+                "--risk",
+                risk,
+                "--dry-run",
+                "--json",
+            ]
+            code, out, err = run_cmd(cmd, timeout=60)
+        combined = (out + "\n" + err).strip()
+        if code == 0:
+            return truncate(
+                f"[DRY-RUN] 多执行手派单链路校验通过（未写入正式台账）：\n"
+                f"目标手：{hand}\n标题：{title}\n风险：{risk}\n"
+                + combined[-800:]
+            )
+        log(f"[ERROR] 多手干跑派单失败 hand={hand} code={code} out={combined[:300]}")
+        return truncate(f"派单校验失败（目标手={hand}，exit={code}）\n{combined[-1000:] or '无输出'}")
+
+    pkg_dir = _resolve_hand_pkg_dir(hand, cfg)
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    pkg_path = pkg_dir / pkg_name
+    pkg_path.write_text(pkg_content, encoding="utf-8")
+
+    cmd = [
+        resolve_py(),
+        str(bus_script),
+        "dispatch",
+        "--hand",
+        hand,
+        "--title",
+        title,
+        "--pkg",
+        str(pkg_path),
+        "--risk",
+        risk,
+        "--json",
+    ]
+    code, out, err = run_cmd(cmd, timeout=60)
+    payload: dict[str, Any] = {}
+    try:
+        parsed = json.loads(out) if out.strip() else {}
+        if isinstance(parsed, dict):
+            payload = parsed
+    except json.JSONDecodeError:
+        payload = {}
+
+    if payload.get("dispatched"):
+        task_id = str(payload.get("task_id") or "-")
+        ack_sent = bool(payload.get("ack_sent"))
+        record_work_memory(
+            cfg,
+            kind="decision",
+            title=f"飞书派单 {task_id} -> {hand}: {title}",
+            content=(
+                f"目标执行手：{hand}\n"
+                f"工单号：{task_id}\n"
+                f"工单包：{pkg_path}\n"
+                f"风险等级：{risk}\n"
+                f"用户需求摘要：{body[:500]}"
+            ),
+            tags=["飞书派单", hand],
+            importance=0.8,
+        )
+        ack_note = "已推送飞书接单卡" if ack_sent else "台账已登记（飞书接单卡推送失败，已记日志）"
+        return truncate(
+            f"已派单\n"
+            f"工单号：{task_id}\n"
+            f"目标手：{hand}\n"
+            f"风险：{risk}\n"
+            f"工单包：{pkg_path}\n"
+            f"回执状态：{ack_note}\n"
+            "已同步写入工作记忆。"
+        )
+
+    reason = str(payload.get("reason") or "")
+    detail = str(payload.get("detail") or (err or out)).strip()
+    if reason in ("hand_check_failed", "pkg_missing") or code != 0:
+        try:
+            pkg_path.unlink()
+        except OSError:
+            pass
+    log(f"[ERROR] 多手派单失败 hand={hand} code={code} reason={reason} detail={detail[:300]}")
+    return truncate(f"派单失败（目标手={hand}，exit={code}）\n{detail[-1000:] or '无输出'}")
+
+
+def _dispatch_antigravity_task(
+    *,
+    body: str,
+    risk: str,
+    checklist: str,
+    sender: str,
+    dry_run: bool,
+    cfg: dict[str, Any],
+) -> str:
     script = TOOL_DIR / "start_antigravity_task.ps1"
     args = [
         resolve_powershell(),
@@ -324,46 +1047,353 @@ def handle_task(body: str, sender: str, *, dry_run: bool = False) -> str:
     if dry_run and code == 0:
         return truncate("[DRY-RUN] 派单链路校验通过（未写入正式台账）：\n" + combined[-1200:])
     if code == 0 and task_id:
-        mode = "Antigravity 本地直连" if "antigravity-api" in combined else "本地待接单队列"
+        is_direct = "Dispatched to Antigravity Local Server" in combined
+        conv_id = _extract(r"conversation_id=([^\s\)]+)", combined)
+        title = _short_title(body)
+        if is_direct:
+            ticket_desc = f"Antigravity Local Server 直连会话（conversation_id={conv_id or '-'}）"
+        else:
+            ticket_desc = str(COMPANY_HOME / "_交换区" / "Antigravity-待接单" / f"{task_id}.md")
+
+        record_work_memory(
+            cfg,
+            kind="decision",
+            title=f"飞书派单 {task_id} -> antigravity_brain: {title}",
+            content=(
+                f"目标执行手：antigravity_brain\n"
+                f"工单号：{task_id}\n"
+                f"工单落点：{ticket_desc}\n"
+                f"风险等级：{risk}\n"
+                f"用户需求摘要：{body[:500]}"
+            ),
+            tags=["飞书派单", "antigravity_brain"],
+            importance=0.8,
+        )
+        if is_direct:
+            conv_line = f"对话 ID：{conv_id}" if conv_id else "对话 ID：（本地服务未返回 ID）"
+            return truncate(
+                f"已直连派发给 Antigravity 主脑\n"
+                f"任务号：{task_id}\n"
+                f"{conv_line}\n"
+                f"风险：{risk}\n"
+                "已同步写入工作记忆，发件人校验：通过。"
+            )
         return truncate(
-            f"已派单\n任务号：{task_id}\n风险：{risk}\n派发：{mode}\n"
-            f"发件人校验：通过\n\n本机主脑已接手，进度会以卡片/回执形式同步。"
+            f"已生成待接单工单 `{task_id}.md` 写入 `_交换区\\Antigravity-待接单\\`，"
+            "并已同步写入工作记忆，等待本机 Antigravity 会话接管"
+            "（如需无人值守手立刻出初稿，可回复 `交给dsh: <任务>`）\n"
+            f"风险：{risk}"
         )
     log(f"[ERROR] 派单失败 code={code} out={combined[:300]}")
     return truncate(f"派单失败（exit={code}）\n{combined[-1200:] or '无输出'}")
 
 
-def resolve_system_prompt(cfg: dict[str, Any] | None = None) -> str:
-    data = cfg if cfg is not None else load_config()
-    custom = str(data.get("feishu_bridge_system_prompt") or "").strip()
-    return custom or DEFAULT_SYSTEM_PROMPT
+def _infer_task_risk(task_body: str) -> str:
+    explicit = _extract(r"(?:风险|risk)\s*[:：]\s*(L[1-3])", task_body).upper()
+    if _HIGH_RISK_TASK_RE.search(task_body or ""):
+        return "L3" if explicit == "L3" else "L2"
+    return explicit or "L1"
 
 
-def resolve_quant_dir(cfg: dict[str, Any] | None = None) -> Path | None:
-    env_dir = os.environ.get("QUANT_SYSTEM_DIR", "").strip()
-    if env_dir:
-        return Path(env_dir).expanduser().resolve()
-    data = cfg if cfg is not None else load_config()
-    configured = str(data.get("quant_project_dir") or "").strip()
-    if not configured:
-        return None
-    return paths_util.resolve_company_path(configured)
+def _sdk_worker_available() -> bool:
+    return (TOOL_DIR / "antigravity_sdk_worker.py").is_file()
+
+
+def _should_run_antigravity_sdk(text: str) -> tuple[bool, str, str, str]:
+    """Return (should_run, task_body, risk, checklist) for L1 Antigravity SDK tasks."""
+    if not _sdk_worker_available():
+        return False, "", "", ""
+    stripped = (text or "").strip()
+    if not is_task_route(stripped):
+        return False, "", "", ""
+    target_hand, parsed_body, has_prefix = split_task_target(stripped)
+    if target_hand != "antigravity_brain":
+        return False, "", "", ""
+    task_body = parsed_body if has_prefix else stripped
+    if not task_body:
+        return False, "", "", ""
+    risk = _infer_task_risk(task_body)
+    if risk != "L1":
+        return False, "", "", ""
+    checklist = _extract(r"检查项\s*[:：]\s*(.+)", task_body)
+    return True, task_body, risk, checklist
+
+
+def _create_sdk_ledger_task(task_body: str, risk: str, checklist: str, sender: str) -> str:
+    ledger_script = TOOL_DIR / "task_ledger.py"
+    compact_title = re.sub(r"\s+", " ", task_body).strip()[:80] or "飞书 SDK 任务"
+    args = [
+        resolve_py(),
+        str(ledger_script),
+        "create",
+        "--title",
+        compact_title,
+        "--risk",
+        risk,
+        "--owner",
+        "Gemini4Neon",
+        "--hand",
+        "antigravity_brain",
+        "--source",
+        "feishu-sdk",
+        "--status",
+        "in_progress",
+        "--note",
+        "飞书收到 L1 任务，已接单并启动 Antigravity SDK 真身就地执行",
+        "--json",
+    ]
+    if sender:
+        args.extend(["--sender", sender])
+    if checklist:
+        args.extend(["--checklist", checklist])
+    with _ledger_lock:
+        code, out, err = run_cmd(args, timeout=30)
+    if code != 0:
+        log(f"[ERROR] task_ledger create 失败 code={code} err={(err or out)[:200]}")
+        return ""
+    try:
+        payload = json.loads(out)
+        return str(payload.get("id") or "")
+    except json.JSONDecodeError:
+        log(f"[WARN] task_ledger create 输出非 JSON：{out[:160]}")
+        return ""
+
+
+def _update_sdk_ledger_task(task_id: str, status: str, note: str) -> None:
+    if not task_id:
+        return
+    ledger_script = TOOL_DIR / "task_ledger.py"
+    clean_note = sanitize(re.sub(r"\s+", " ", note or "").strip())[:240]
+    args = [
+        resolve_py(),
+        str(ledger_script),
+        "update",
+        "--id",
+        task_id,
+        "--status",
+        status,
+        "--note",
+        clean_note,
+        "--json",
+    ]
+    with _ledger_lock:
+        code, out, err = run_cmd(args, timeout=30)
+    if code != 0:
+        log(f"[ERROR] task_ledger update 失败 task={task_id} code={code} err={(err or out)[:200]}")
+
+
+def _execute_antigravity_sdk_worker(
+    task_id: str,
+    task_body: str,
+    checklist: str,
+    cfg: dict[str, Any],
+) -> tuple[bool, str, str]:
+    worker = TOOL_DIR / "antigravity_sdk_worker.py"
+    recent_ctx = _read_recent_chat_turns(STATE_DIR / "chat_inbox.jsonl", limit=6)
+    prompt_lines = [
+        f"任务号：{task_id or 'feishu-sdk'}",
+        f"任务内容：{task_body}",
+    ]
+    if checklist:
+        prompt_lines.append(f"检查项：{checklist}")
+    if recent_ctx:
+        prompt_lines.append("")
+        prompt_lines.append("【供参考的最近飞书对话上下文（用于理解代词“这个/上面/继续推进”等）】")
+        prompt_lines.append(recent_ctx)
+    worker_prompt = "\n".join(prompt_lines)
+
+    code, out, err = run_cmd(
+        [
+            resolve_py(),
+            str(worker),
+            "--prompt",
+            worker_prompt,
+            "--timeout",
+            str(SDK_WORKER_TIMEOUT_SEC),
+            "--json",
+        ],
+        timeout=SDK_WORKER_TIMEOUT_SEC + 20,
+    )
+    api_key = _resolve_gemini_config(cfg).get("api_key", "")
+    payload: dict[str, Any] = {}
+    try:
+        parsed = json.loads(out) if out.strip() else {}
+        if isinstance(parsed, dict):
+            payload = parsed
+    except json.JSONDecodeError:
+        payload = {}
+
+    if code == 0 and payload.get("ok") and str(payload.get("content") or "").strip():
+        content = _redact_secret(str(payload.get("content") or "").strip(), api_key)
+        elapsed_ms = payload.get("elapsed_ms", 0)
+        return True, content, f"elapsed_ms={elapsed_ms}"
+
+    err_msg = str(payload.get("error") or (err or out).strip() or f"exit={code}")
+    return False, _redact_secret(err_msg, api_key), f"exit={code}"
+
+
+def _run_sdk_task_background(
+    *,
+    task_id: str,
+    task_body: str,
+    checklist: str,
+    raw_text: str,
+    chat_id: str,
+    message_id: str,
+    dry_run: bool,
+    cfg: dict[str, Any],
+) -> None:
+    api_key = _resolve_gemini_config(cfg).get("api_key", "")
+    try:
+        ok, content, meta = _execute_antigravity_sdk_worker(task_id, task_body, checklist, cfg)
+        if ok:
+            status = "delivered"
+            note_summary = re.sub(r"\s+", " ", content).strip()[:160]
+            ledger_note = f"Antigravity SDK 执行完成（{meta}）：{note_summary}"
+            final_reply = f"任务完成回执（{task_id or 'SDK'}）\n{content}"
+        else:
+            status = "blocked"
+            note_summary = re.sub(r"\s+", " ", content).strip()[:160]
+            ledger_note = f"Antigravity SDK 执行受阻（{meta}）：{note_summary}"
+            final_reply = f"任务执行受阻（{task_id or 'SDK'}）\n原因：{content}"
+    except Exception as exc:  # noqa: BLE001
+        ok = False
+        status = "blocked"
+        safe_exc = _redact_secret(str(exc), api_key)
+        ledger_note = f"Antigravity SDK 后台线程异常：{safe_exc[:160]}"
+        final_reply = f"任务执行受阻（{task_id or 'SDK'}）\n原因：后台执行异常：{safe_exc}"
+        log(f"[ERROR] SDK 后台任务异常 task={task_id} err={safe_exc}")
+
+    final_reply = truncate(_redact_secret(final_reply, api_key))
+    _update_sdk_ledger_task(task_id, status, ledger_note)
+
+    sent_ok, _ = feishu_send(chat_id, final_reply, dry_run=dry_run, idem=message_id)
+    log(f"[SENT-SDK] task={task_id} status={status} chat={chat_id[:10]}… ok={sent_ok} chars={len(final_reply)}")
+
+    append_chat_inbox(
+        STATE_DIR,
+        {
+            "ts": now_text(),
+            "message_id": message_id,
+            "chat_id": chat_id,
+            "route": "task_sdk",
+            "user_text": raw_text,
+            "reply_text": final_reply,
+        },
+    )
+    if not dry_run:
+        record_work_memory(
+            cfg,
+            kind="decision" if ok else "pitfall",
+            title=f"飞书SDK执行 {task_id or 'SDK'}: {_short_title(task_body)}",
+            content=(
+                f"任务号：{task_id or '-'}\n"
+                f"执行状态：{status}\n"
+                f"任务需求：{task_body[:400]}\n"
+                f"执行回执：{final_reply[:900]}"
+            ),
+            tags=["飞书SDK执行", status],
+            importance=0.8,
+        )
+        record_memory_interaction(cfg, raw_text, assistant_text=final_reply)
+
+
+def handle_task(
+    body: str,
+    sender: str,
+    *,
+    dry_run: bool = False,
+    cfg: dict[str, Any] | None = None,
+    target_hand: str | None = None,
+) -> str:
+    config = cfg if cfg is not None else load_config()
+    parsed_hand, parsed_body, has_prefix = split_task_target(body)
+    hand = (target_hand or parsed_hand or "antigravity_brain").strip()
+    task_body = parsed_body if (target_hand is None and has_prefix) else body.strip()
+
+    risk = _infer_task_risk(task_body)
+    checklist = _extract(r"检查项\s*[:：]\s*(.+)", task_body)
+
+    if hand == "antigravity_brain" and risk == "L1" and _sdk_worker_available():
+        if dry_run:
+            return truncate(
+                f"[DRY-RUN] L1 任务将直接启动 Antigravity SDK 真身就地执行：\n"
+                f"目标手：{hand}\n风险：{risk}\n任务：{task_body}"
+            )
+        task_id = _create_sdk_ledger_task(task_body, risk, checklist, sender)
+        ok, content, meta = _execute_antigravity_sdk_worker(task_id, task_body, checklist, config)
+        status = "delivered" if ok else "blocked"
+        note_summary = re.sub(r"\s+", " ", content).strip()[:160]
+        _update_sdk_ledger_task(
+            task_id,
+            status,
+            f"Antigravity SDK 执行{'完成' if ok else '受阻'}（{meta}）：{note_summary}",
+        )
+        record_work_memory(
+            config,
+            kind="decision" if ok else "pitfall",
+            title=f"飞书SDK执行 {task_id or 'SDK'}: {_short_title(task_body)}",
+            content=f"任务号：{task_id or '-'}\n执行状态：{status}\n执行回执：{content[:900]}",
+            tags=["飞书SDK执行", status],
+            importance=0.8,
+        )
+        prefix = f"任务完成回执（{task_id or 'SDK'}）" if ok else f"任务执行受阻（{task_id or 'SDK'}）\n原因："
+        return truncate(f"{prefix}\n{content}" if ok else f"{prefix}{content}")
+
+    if hand in ("dsh", "trae", "workbuddy", "scripts"):
+        return _dispatch_hand_pkg(
+            hand=hand,
+            body=task_body,
+            risk=risk,
+            checklist=checklist,
+            sender=sender,
+            dry_run=dry_run,
+            cfg=config,
+        )
+    return _dispatch_antigravity_task(
+        body=task_body,
+        risk=risk,
+        checklist=checklist,
+        sender=sender,
+        dry_run=dry_run,
+        cfg=config,
+    )
+
+
+def handle_memory_note(
+    content: str,
+    *,
+    config: dict[str, Any] | None = None,
+    dry_run: bool = False,
+) -> str:
+    cleaned = (content or "").strip()
+    if not cleaned:
+        return "请提供要记住的内容。格式：记住：<内容>"
+    title = _short_title(cleaned, max_len=28)
+    if dry_run:
+        return truncate(f"[DRY-RUN] 拟写入跨端通用记忆库（kind=fact）：\n标题：{title}\n内容：{cleaned}")
+    cfg = config if config is not None else load_config()
+    ok = record_work_memory(
+        cfg,
+        kind="fact",
+        title=title,
+        content=cleaned,
+        tags=["飞书手动记忆"],
+        importance=0.75,
+    )
+    if ok:
+        return truncate(f"已存入跨端通用记忆库（work_memories / fact）：{title}\n本机 Antigravity 与各会话均可按需召回。")
+    return "写入跨端通用记忆库失败，请检查 relationship-memory 服务与数据库路径。"
 
 
 def handle_quant() -> str:
-    quant_dir = resolve_quant_dir()
-    if quant_dir is None:
-        return (
-            "量化系统未配置：请在 company_config.local.json 中设置 quant_project_dir"
-            "（或环境变量 QUANT_SYSTEM_DIR），目录下需包含 cli.py。"
-        )
-    cli = quant_dir / "cli.py"
+    cli = QUANT_DIR / "cli.py"
     if not cli.exists():
         return f"量化系统未找到：{cli}"
     code, out, err = run_cmd(
         [resolve_py(), str(cli), "report", "--sector", "cn_etf", "--json"],
         timeout=600,
-        cwd=quant_dir,
+        cwd=QUANT_DIR,
     )
     if code != 0:
         log(f"[ERROR] 量化日报失败 code={code} err={(err or out)[:200]}")
@@ -409,12 +1439,16 @@ def handle_doctor() -> str:
     return truncate(f"系统体检结果（exit={code}）\n\n{cleaned}")
 
 
-def _ollama_chat(prompt: str) -> str:
+def _ollama_chat(
+    prompt: str,
+    *,
+    system_prompt: str = SYSTEM_PROMPT,
+    config: dict[str, Any] | None = None,
+) -> str:
     """DeepSeek 不可用时的本机兜底：调用 Ollama /api/generate。"""
-    cfg = load_config()
+    cfg = config if config is not None else load_config()
     endpoint = str(cfg.get("ollama_endpoint") or "http://127.0.0.1:11434").rstrip("/")
     model = str(cfg.get("ollama_model") or "qwen2.5:3b")
-    system_prompt = resolve_system_prompt(cfg)
     body = json.dumps(
         {"model": model, "prompt": prompt, "system": system_prompt, "stream": False},
         ensure_ascii=False,
@@ -450,9 +1484,306 @@ def _warm_ollama() -> None:
         log(f"[WARN] Ollama 预热失败（不影响主链路）：{exc}")
 
 
-def handle_chat(text: str) -> str:
+def build_chat_system_prompt(
+    config: dict[str, Any] | None = None,
+    query: str = "",
+) -> str:
+    memory_context = load_memory_boot_card(config, query=query)
+    if not memory_context:
+        return SYSTEM_PROMPT
+    if len(memory_context) > 5500:
+        memory_context = memory_context[:5480] + "\n…（记忆上下文已截断）"
+    return (
+        f"{SYSTEM_PROMPT}\n\n"
+        "以下是你（哈基米）与阿洋在本地 relationship-memory 系统中的共享记忆启动卡、按需召回的工作记忆及近期飞书对话，"
+        "请严格据此保持人设、称呼偏好（不要叫“老板”，直接叫“阿洋”或“你”）、项目背景与上下文连续性；"
+        "再次提醒：当前 chat 路由没有本机建目录/写文件/派单执行权，严禁口头承诺已落盘或已转交：\n\n"
+        f"{memory_context}"
+    )
+
+
+def _redact_secret(text: str, secret: str = "") -> str:
+    cleaned = text or ""
+    if secret:
+        cleaned = cleaned.replace(secret, "***")
+    return sanitize(cleaned)
+
+
+def _resolve_gemini_config(config: dict[str, Any] | None = None) -> dict[str, Any]:
+    cfg = config if isinstance(config, dict) else {}
+    raw = cfg.get("gemini") if isinstance(cfg.get("gemini"), dict) else {}
+    api_key = str(raw.get("api_key") or "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
+    flash_model = str(raw.get("flash_model") or DEFAULT_GEMINI_CONFIG["flash_model"]).strip()
+    pro_model = str(raw.get("pro_model") or DEFAULT_GEMINI_CONFIG["pro_model"]).strip()
+    try:
+        daily_call_limit = int(raw.get("daily_call_limit", DEFAULT_GEMINI_CONFIG["daily_call_limit"]))
+    except (TypeError, ValueError):
+        daily_call_limit = int(DEFAULT_GEMINI_CONFIG["daily_call_limit"])
+    try:
+        timeout_sec = max(5, int(raw.get("timeout_sec", DEFAULT_GEMINI_CONFIG["timeout_sec"])))
+    except (TypeError, ValueError):
+        timeout_sec = int(DEFAULT_GEMINI_CONFIG["timeout_sec"])
+    return {
+        "enabled": bool(raw.get("enabled", DEFAULT_GEMINI_CONFIG["enabled"])),
+        "api_key": api_key,
+        "flash_model": flash_model or str(DEFAULT_GEMINI_CONFIG["flash_model"]),
+        "pro_model": pro_model or str(DEFAULT_GEMINI_CONFIG["pro_model"]),
+        "daily_call_limit": daily_call_limit,
+        "use_clash_proxy": bool(raw.get("use_clash_proxy", DEFAULT_GEMINI_CONFIG["use_clash_proxy"])),
+        "timeout_sec": timeout_sec,
+    }
+
+
+def _select_gemini_model(text: str, gemini_cfg: dict[str, Any] | None = None) -> str:
+    """长文本或深度规划词优先走 pro_model，日常对话走 flash_model。"""
+    cfg = gemini_cfg if isinstance(gemini_cfg, dict) else {}
+    flash_model = str(cfg.get("flash_model") or DEFAULT_GEMINI_CONFIG["flash_model"]).strip()
+    pro_model = str(cfg.get("pro_model") or DEFAULT_GEMINI_CONFIG["pro_model"]).strip()
+    raw = text or ""
+    if len(raw) >= 60 or any(kw in raw for kw in GEMINI_PRO_KEYWORDS):
+        return pro_model or str(DEFAULT_GEMINI_CONFIG["pro_model"])
+    return flash_model or str(DEFAULT_GEMINI_CONFIG["flash_model"])
+
+
+def _detect_clash_proxy(cfg: dict[str, Any] | None, gemini_cfg: dict[str, Any]) -> str | None:
+    if not gemini_cfg.get("use_clash_proxy"):
+        return None
+    cfg_dict = cfg if isinstance(cfg, dict) else {}
+    raw_port = gemini_cfg.get("clash_port") or cfg_dict.get("clash_port")
+    try:
+        port = int(raw_port) if raw_port is not None and str(raw_port).strip() != "" else 0
+    except (TypeError, ValueError):
+        return None
+    if port <= 0 or port > 65535:
+        return None
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+            return f"http://127.0.0.1:{port}"
+    except OSError:
+        return None
+
+
+def _today_date_str() -> str:
+    return time.strftime("%Y-%m-%d")
+
+
+def _load_gemini_usage(
+    usage_path: Path = GEMINI_USAGE_PATH,
+    *,
+    today: str | None = None,
+) -> dict[str, Any]:
+    cur_date = today or _today_date_str()
+    default_usage: dict[str, Any] = {
+        "date": cur_date,
+        "calls": 0,
+        "flash_calls": 0,
+        "pro_calls": 0,
+    }
+    try:
+        data = json.loads(usage_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return default_usage
+    if not isinstance(data, dict) or str(data.get("date") or "") != cur_date:
+        return default_usage
+    for key in ("calls", "flash_calls", "pro_calls"):
+        try:
+            default_usage[key] = max(0, int(data.get(key) or 0))
+        except (TypeError, ValueError):
+            default_usage[key] = 0
+    return default_usage
+
+
+def _can_call_gemini(
+    daily_call_limit: int,
+    *,
+    usage_path: Path = GEMINI_USAGE_PATH,
+    today: str | None = None,
+) -> tuple[bool, dict[str, Any]]:
+    with _gemini_usage_lock:
+        usage = _load_gemini_usage(usage_path, today=today)
+        if daily_call_limit <= 0 or int(usage.get("calls", 0)) >= daily_call_limit:
+            return False, usage
+        return True, usage
+
+
+def _record_gemini_call(
+    model: str,
+    gemini_cfg: dict[str, Any],
+    *,
+    usage_path: Path = GEMINI_USAGE_PATH,
+    today: str | None = None,
+) -> dict[str, Any]:
+    pro_model = str(gemini_cfg.get("pro_model") or DEFAULT_GEMINI_CONFIG["pro_model"]).strip()
+    flash_model = str(gemini_cfg.get("flash_model") or DEFAULT_GEMINI_CONFIG["flash_model"]).strip()
+    with _gemini_usage_lock:
+        usage = _load_gemini_usage(usage_path, today=today)
+        usage["calls"] = int(usage.get("calls", 0)) + 1
+        if model == pro_model or (model != flash_model and "pro" in model.lower()):
+            usage["pro_calls"] = int(usage.get("pro_calls", 0)) + 1
+        else:
+            usage["flash_calls"] = int(usage.get("flash_calls", 0)) + 1
+        write_json(usage_path, usage)
+        return usage
+
+
+def _extract_gemini_text(data: dict[str, Any]) -> str:
+    candidates = data.get("candidates")
+    if not isinstance(candidates, list) or not candidates:
+        return ""
+    first = candidates[0] if isinstance(candidates[0], dict) else {}
+    content = first.get("content") if isinstance(first.get("content"), dict) else {}
+    parts = content.get("parts")
+    if not isinstance(parts, list):
+        return ""
+    answer_parts = [
+        str(part.get("text") or "")
+        for part in parts
+        if isinstance(part, dict) and part.get("text") and not part.get("thought")
+    ]
+    if not answer_parts:
+        answer_parts = [
+            str(part.get("text") or "")
+            for part in parts
+            if isinstance(part, dict) and part.get("text")
+        ]
+    return "\n".join(p.strip() for p in answer_parts if p.strip()).strip()
+
+
+def _call_gemini_once(
+    prompt: str,
+    *,
+    system_prompt: str,
+    model: str,
+    api_key: str,
+    timeout_sec: int,
+    proxy_url: str | None = None,
+) -> tuple[bool, str, int, bool, str]:
+    """执行一次 Gemini generateContent 请求；返回 (ok, text, status_code, is_timeout, redacted_err)。"""
+    url = f"{GEMINI_API_BASE}/{model}:generateContent"
+    payload: dict[str, Any] = {
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+    }
+    if system_prompt:
+        payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
+        method="POST",
+    )
+    opener = (
+        urllib.request.build_opener(
+            urllib.request.ProxyHandler({"https": proxy_url, "http": proxy_url})
+        )
+        if proxy_url
+        else urllib.request.build_opener()
+    )
+    try:
+        with opener.open(request, timeout=timeout_sec) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        data = json.loads(raw)
+        reply = _extract_gemini_text(data if isinstance(data, dict) else {})
+        if reply:
+            return True, reply, 200, False, ""
+        return False, "", 200, False, "Gemini 返回内容为空"
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read().decode("utf-8", errors="replace")[:240]
+        except Exception:
+            detail = str(exc.reason or "")
+        finally:
+            try:
+                exc.close()
+            except Exception:
+                pass
+        return False, "", int(exc.code or 0), False, _redact_secret(f"HTTP {exc.code}: {detail}", api_key)
+    except urllib.error.URLError as exc:
+        reason = exc.reason
+        is_timeout = isinstance(reason, (socket.timeout, TimeoutError)) or "timed out" in str(reason).lower()
+        return False, "", 0, is_timeout, _redact_secret(f"URLError: {reason}", api_key)
+    except (socket.timeout, TimeoutError) as exc:
+        return False, "", 0, True, _redact_secret(f"Timeout: {exc}", api_key)
+    except Exception as exc:  # noqa: BLE001
+        return False, "", 0, False, _redact_secret(str(exc), api_key)
+
+
+def _gemini_chat(
+    prompt: str,
+    *,
+    system_prompt: str = SYSTEM_PROMPT,
+    config: dict[str, Any] | None = None,
+    usage_path: Path = GEMINI_USAGE_PATH,
+) -> str:
+    """尝试通过 Gemini API 回答；未配置/停用/熔断/失败时返回空字符串以便降级。"""
+    cfg = config if config is not None else load_config()
+    gcfg = _resolve_gemini_config(cfg)
+    if not gcfg["enabled"] or not gcfg["api_key"]:
+        return ""
+
+    allowed, usage = _can_call_gemini(gcfg["daily_call_limit"], usage_path=usage_path)
+    if not allowed:
+        log(
+            f"[WARN] Gemini 每日调用已达上限（{usage.get('calls', 0)}/{gcfg['daily_call_limit']}），"
+            "自动降级到 DeepSeek / Ollama"
+        )
+        return ""
+
+    model = _select_gemini_model(prompt, gcfg)
+    proxy_url = _detect_clash_proxy(cfg, gcfg)
+    _record_gemini_call(model, gcfg, usage_path=usage_path)
+    ok, reply, status_code, is_timeout, err_msg = _call_gemini_once(
+        prompt,
+        system_prompt=system_prompt,
+        model=model,
+        api_key=gcfg["api_key"],
+        timeout_sec=gcfg["timeout_sec"],
+        proxy_url=proxy_url,
+    )
+    if ok and reply:
+        return reply
+
+    flash_model = gcfg["flash_model"]
+    if model == gcfg["pro_model"] and flash_model != model and (status_code in (429, 404) or is_timeout):
+        can_retry, retry_usage = _can_call_gemini(gcfg["daily_call_limit"], usage_path=usage_path)
+        if not can_retry:
+            log(
+                f"[WARN] Gemini pro_model 失败后已达每日上限（{retry_usage.get('calls', 0)}/{gcfg['daily_call_limit']}），"
+                "降级到 DeepSeek / Ollama"
+            )
+            return ""
+        log(f"[WARN] Gemini pro_model({model}) 不可用（{err_msg}），降级重试 flash_model({flash_model})")
+        _record_gemini_call(flash_model, gcfg, usage_path=usage_path)
+        ok2, reply2, _, _, err_msg2 = _call_gemini_once(
+            prompt,
+            system_prompt=system_prompt,
+            model=flash_model,
+            api_key=gcfg["api_key"],
+            timeout_sec=gcfg["timeout_sec"],
+            proxy_url=proxy_url,
+        )
+        if ok2 and reply2:
+            return reply2
+        log(f"[WARN] Gemini flash_model({flash_model}) 重试仍失败（{err_msg2}），降级到 DeepSeek / Ollama")
+        return ""
+
+    log(f"[WARN] Gemini({model}) 调用失败（{err_msg}），降级到 DeepSeek / Ollama")
+    return ""
+
+
+def handle_chat(text: str, *, config: dict[str, Any] | None = None) -> str:
+    cfg = config if config is not None else load_config()
+    system_prompt = build_chat_system_prompt(cfg, query=text)
+
+    gemini_reply = _gemini_chat(text, system_prompt=system_prompt, config=cfg)
+    if gemini_reply:
+        return truncate(gemini_reply)
+
     worker = TOOL_DIR / "deepseek_worker.py"
-    system_prompt = resolve_system_prompt()
     code, out, err = run_cmd(
         [
             resolve_py(),
@@ -479,7 +1810,7 @@ def handle_chat(text: str) -> str:
     # DeepSeek 直连不可用（欠费/密钥失效/超时）时，退回本机 Ollama，保证手机侧始终有回应
     log(f"[WARN] DeepSeek 轻问答不可用 code={code}，尝试本机 Ollama 兜底")
     try:
-        fallback = _ollama_chat(text)
+        fallback = _ollama_chat(text, system_prompt=system_prompt, config=cfg)
         if fallback:
             return truncate(f"（DeepSeek 暂不可用，已由本机 Ollama 回答）\n{fallback}")
     except Exception as exc:  # noqa: BLE001
@@ -489,40 +1820,110 @@ def handle_chat(text: str) -> str:
     return truncate(f"本机大脑暂时不可用：{detail}")
 
 
+def _is_ping(stripped: str) -> bool:
+    return stripped.lower() in PING_COMMANDS or stripped in PING_COMMANDS
+
+
+def _is_doctor(stripped: str) -> bool:
+    return any(key in stripped for key in DOCTOR_KEYWORDS)
+
+
+def _is_quant(stripped: str) -> bool:
+    return any(key in stripped for key in QUANT_KEYWORDS)
+
+
+def _has_explicit_task_prefix(stripped: str) -> tuple[bool, str]:
+    _, body, has_prefix = split_task_target(stripped)
+    return has_prefix, body
+
+
+def is_task_route(text: str) -> bool:
+    """判断是否应走派单路由（多执行手或本机 Antigravity）。"""
+    stripped = text.strip()
+    if not stripped:
+        return False
+    if _is_ping(stripped):
+        return False
+    if _has_explicit_memory_prefix(stripped)[0]:
+        return False
+    _, body, has_prefix = split_task_target(stripped)
+    if has_prefix:
+        return bool(body)
+    lowered = stripped.lower()
+    if any(kw in lowered for kw in TASK_ESCALATION_KEYWORDS):
+        return True
+    if _is_doctor(stripped) or _is_quant(stripped):
+        return False
+    if _NATURAL_TASK_INTENT_RE.search(stripped):
+        return True
+    return False
+
+
+def detect_route(text: str) -> str:
+    stripped = text.strip()
+    if _is_ping(stripped):
+        return "ping"
+    if _has_explicit_memory_prefix(stripped)[0]:
+        return "memory"
+    has_prefix, _ = _has_explicit_task_prefix(stripped)
+    if has_prefix or is_task_route(stripped):
+        return "task"
+    if _is_doctor(stripped):
+        return "doctor"
+    if _is_quant(stripped):
+        return "quant"
+    return "chat"
+
+
 def slow_route_ack(text: str) -> str | None:
     """长耗时路由（任务/体检/量化）触发前先回 1 行即时确认，避免手机端干等。"""
     stripped = text.strip()
-    if stripped.startswith(("任务：", "任务:")):
-        body = stripped.split("：", 1)[1] if "：" in stripped else stripped.split(":", 1)[1]
-        if body.strip():
-            return "已收到任务指令，正在校验并派单处理…"
+    if _is_ping(stripped) or _has_explicit_memory_prefix(stripped)[0]:
         return None
-    if any(key in stripped for key in ("体检", "检测一下", "系统体检", "检查状态")):
+    target_hand, body, has_prefix = split_task_target(stripped)
+    if has_prefix:
+        if body:
+            return f"已收到派单指令（目标手：{target_hand}），正在校验并生成工单…"
+        return None
+    if is_task_route(stripped):
+        return f"已收到任务需求，正在登记台账并派单给 {target_hand}…"
+    if _is_doctor(stripped):
         return "已收到体检指令，正在运行本机健康检查…"
-    if any(key in stripped for key in ("量化", "行情", "日报")):
+    if _is_quant(stripped):
         return "已收到量化指令，正在生成最新日报…"
     return None
 
 
-def route_message(text: str, sender: str, *, dry_run: bool = False) -> str:
+def route_message(
+    text: str,
+    sender: str,
+    *,
+    dry_run: bool = False,
+    cfg: dict[str, Any] | None = None,
+) -> str:
     stripped = text.strip()
-    lowered = stripped.lower()
 
-    if lowered in {"ping", "/ping"} or stripped in {"自测", "桥接自测"}:
+    if _is_ping(stripped):
         return (
             f"pong · 飞书双向桥在线\n进程：{os.getpid()}\n时间：{now_text()}\n"
             "模式：手机飞书 <-> 本机智能体公司（长连接）"
         )
-    if stripped.startswith(("任务：", "任务:")):
-        body = stripped.split("：", 1)[1] if "：" in stripped else stripped.split(":", 1)[1]
-        if not body.strip():
-            return "任务正文为空。格式：任务：<正文> [风险：L1] [检查项：A;B]"
-        return handle_task(body.strip(), sender, dry_run=dry_run)
-    if any(key in stripped for key in ("体检", "检测一下", "系统体检", "检查状态")):
+    has_mem_prefix, mem_body = _has_explicit_memory_prefix(stripped)
+    if has_mem_prefix:
+        return handle_memory_note(mem_body, config=cfg, dry_run=dry_run)
+
+    target_hand, body, has_prefix = split_task_target(stripped)
+    if has_prefix:
+        if not body:
+            return "任务正文为空。格式：任务：<正文> [风险：L1] [检查项：A;B]，或 交给dsh:/交给trae:/交给workbuddy:/交给脚本:/立项:<正文>"
+        return handle_task(body, sender, dry_run=dry_run, cfg=cfg, target_hand=target_hand)
+    if is_task_route(stripped):
+        return handle_task(stripped, sender, dry_run=dry_run, cfg=cfg, target_hand=target_hand)
+    if _is_doctor(stripped):
         return handle_doctor()
-    if any(key in stripped for key in ("量化", "行情", "日报")):
+    if _is_quant(stripped):
         return handle_quant()
-    return handle_chat(stripped)
+    return handle_chat(stripped, config=cfg)
 
 
 # --------------------------------------------------------------------------- #
@@ -547,26 +1948,68 @@ def process_event(event: dict[str, Any], cfg: dict[str, Any], *, dry_run: bool, 
         return
 
     whitelist = allowed_open_ids(cfg)
-    if not whitelist or sender not in whitelist:
-        log(f"[DENY] 非白名单或空白名单发件人已拒绝 chat={chat_id[:10]}…")
+    if whitelist and sender not in whitelist:
+        log(f"[DENY] 非白名单发件人已拒绝 chat={chat_id[:10]}…")
         feishu_send(chat_id, "未授权发件人，已拒绝执行。", dry_run=dry_run)
         return
 
     preview = text.replace("\n", " ")[:60]
     log(f"[RECV] chat={chat_id[:10]}… len={len(text)} text={preview}")
+    route = detect_route(text)
+
+    sdk_ready, task_body, risk, checklist = _should_run_antigravity_sdk(text)
+    if sdk_ready and not dry_run:
+        task_id = _create_sdk_ledger_task(task_body, risk, checklist, sender)
+        ack_text = (
+            f"已接单并启动 Antigravity 真身就地执行（任务号：{task_id or 'SDK'}）\n"
+            f"目标：{_short_title(task_body, max_len=36)}"
+        )
+        ack_idem = f"{message_id}-ack" if message_id else ""
+        ack_ok, _ = feishu_send(chat_id, ack_text, dry_run=dry_run, idem=ack_idem)
+        log(f"[ACK-SDK] chat={chat_id[:10]}… task={task_id} ok={ack_ok}")
+        worker_thread = threading.Thread(
+            target=_run_sdk_task_background,
+            kwargs={
+                "task_id": task_id,
+                "task_body": task_body,
+                "checklist": checklist,
+                "raw_text": text,
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "dry_run": dry_run,
+                "cfg": cfg,
+            },
+            daemon=True,
+        )
+        worker_thread.start()
+        return
+
     ack_text = slow_route_ack(text)
     if ack_text:
         ack_idem = f"{message_id}-ack" if message_id else ""
         ack_ok, _ = feishu_send(chat_id, ack_text, dry_run=dry_run, idem=ack_idem)
         log(f"[ACK] chat={chat_id[:10]}… ok={ack_ok}")
     try:
-        reply = route_message(text, sender, dry_run=dry_run)
+        reply = route_message(text, sender, dry_run=dry_run, cfg=cfg)
     except Exception as exc:  # noqa: BLE001 - 单条消息失败不影响守护进程
         log(f"[ERROR] 路由异常 {exc}")
         reply = f"本机处理异常：{exc}"
 
     ok, _ = feishu_send(chat_id, reply, dry_run=dry_run, idem=message_id)
     log(f"[SENT] chat={chat_id[:10]}… ok={ok} chars={len(reply)}")
+    append_chat_inbox(
+        STATE_DIR,
+        {
+            "ts": now_text(),
+            "message_id": message_id,
+            "chat_id": chat_id,
+            "route": route,
+            "user_text": text,
+            "reply_text": reply,
+        },
+    )
+    if not dry_run and route != "ping":
+        record_memory_interaction(cfg, text, assistant_text=reply)
 
 
 # --------------------------------------------------------------------------- #
@@ -661,119 +2104,21 @@ def consume_loop(cfg: dict[str, Any], *, dry_run: bool) -> int:
 # --------------------------------------------------------------------------- #
 # 子命令
 # --------------------------------------------------------------------------- #
-def _read_heartbeat() -> dict[str, Any] | None:
-    if not HEARTBEAT_PATH.exists():
-        return None
-    try:
-        data = json.loads(HEARTBEAT_PATH.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else None
-    except (OSError, json.JSONDecodeError):
-        return None
-
-
-def cmd_status(*, as_json: bool = False) -> int:
+def cmd_status() -> int:
     pid = read_pid()
     alive = pid_alive(pid)
-    hb = _read_heartbeat()
-    if as_json:
-        payload = {
-            "running": alive,
-            "pid": pid,
-            "pid_path": str(PID_PATH),
-            "heartbeat_path": str(HEARTBEAT_PATH),
-            "log_path": str(LOG_PATH),
-            "heartbeat": hb,
-        }
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
-        return 0 if alive else 1
-
     print(f"running={alive} pid={pid} log={LOG_PATH}")
-    if hb:
-        print(
-            f"heartbeat: started={hb.get('started_at')} updated={hb.get('updated_at')} "
-            f"events={hb.get('events_total')} last_event={hb.get('last_event_at')} "
-            f"last_error={hb.get('last_error')}"
-        )
+    if HEARTBEAT_PATH.exists():
+        try:
+            hb = json.loads(HEARTBEAT_PATH.read_text(encoding="utf-8"))
+            print(
+                f"heartbeat: started={hb.get('started_at')} updated={hb.get('updated_at')} "
+                f"events={hb.get('events_total')} last_event={hb.get('last_event_at')} "
+                f"last_error={hb.get('last_error')}"
+            )
+        except json.JSONDecodeError:
+            pass
     return 0 if alive else 1
-
-
-def _resolve_pythonw() -> Path | None:
-    exe = Path(sys.executable)
-    candidate = exe.with_name("pythonw.exe")
-    if candidate.exists():
-        return candidate
-    return None
-
-
-def cmd_start(*, dry_run: bool = False) -> int:
-    pid = read_pid()
-    if pid and pid_alive(pid):
-        print(f"[OK] 飞书桥已在运行 (pid={pid})")
-        return cmd_status()
-
-    bridge_path = Path(__file__).resolve()
-    extra_args = ["--dry-run"] if dry_run else []
-
-    if os.name == "nt":
-        pythonw = _resolve_pythonw()
-        vbs_path = TOOL_DIR / "run_hidden.vbs"
-        detached_flags = CREATE_NO_WINDOW | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
-        if pythonw is not None:
-            subprocess.Popen(
-                [str(pythonw), str(bridge_path), *extra_args],
-                cwd=str(TOOL_DIR),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=detached_flags,
-                close_fds=True,
-            )
-        elif vbs_path.exists():
-            subprocess.Popen(
-                ["wscript.exe", "//B", "//Nologo", str(vbs_path), sys.executable, str(bridge_path), *extra_args],
-                cwd=str(TOOL_DIR),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=detached_flags,
-                close_fds=True,
-            )
-        else:
-            subprocess.Popen(
-                [sys.executable, str(bridge_path), *extra_args],
-                cwd=str(TOOL_DIR),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=detached_flags,
-                close_fds=True,
-            )
-    else:
-        subprocess.Popen(
-            [sys.executable, str(bridge_path), *extra_args],
-            cwd=str(TOOL_DIR),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            close_fds=True,
-        )
-
-    for _ in range(20):
-        time.sleep(0.5)
-        new_pid = read_pid()
-        if new_pid and pid_alive(new_pid):
-            print("[OK] 飞书桥已启动（后台无窗口）")
-            return cmd_status()
-
-    print(f"[FAIL] 飞书桥启动超时，请查看 {LOG_PATH}", file=sys.stderr)
-    return 1
-
-
-def cmd_restart(*, dry_run: bool = False) -> int:
-    cmd_stop()
-    time.sleep(1.0)
-    return cmd_start(dry_run=dry_run)
 
 
 def cmd_stop() -> int:
@@ -844,7 +2189,7 @@ def cmd_simulate(text: str, sender: str, chat_id: str, dry_run: bool) -> int:
     if not sender:
         whitelist = allowed_open_ids(cfg)
         sender = next(iter(sorted(whitelist)), "")
-    reply = route_message(text, sender, dry_run=dry_run)
+    reply = route_message(text, sender, dry_run=dry_run, cfg=cfg)
     print("---- reply ----")
     print(reply)
     if chat_id:
@@ -853,50 +2198,78 @@ def cmd_simulate(text: str, sender: str, chat_id: str, dry_run: bool) -> int:
     return 0
 
 
-def build_parser() -> argparse.ArgumentParser:
-    shared = argparse.ArgumentParser(add_help=False)
-    shared.add_argument("--dry-run", action="store_true", default=argparse.SUPPRESS, help="只处理不真正回发飞书")
-    shared.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="JSON 格式输出")
+def cmd_test_gemini() -> int:
+    cfg = load_config()
+    gcfg = _resolve_gemini_config(cfg)
+    model = gcfg["flash_model"]
+    proxy_url = _detect_clash_proxy(cfg, gcfg)
+    proxy_label = f"clash({proxy_url})" if proxy_url else "direct"
 
+    if not gcfg["enabled"]:
+        print(f"model={model} proxy={proxy_label} latency_ms=0")
+        print("[FAIL] Gemini 已在配置中禁用（gemini.enabled=false）")
+        return 1
+    if not gcfg["api_key"]:
+        print(f"model={model} proxy={proxy_label} latency_ms=0")
+        print("[FAIL] 未配置 Gemini API Key（请填写 company_config.local.json -> gemini.api_key 或设置 GEMINI_API_KEY）")
+        return 1
+
+    allowed, usage = _can_call_gemini(gcfg["daily_call_limit"])
+    if not allowed:
+        print(f"model={model} proxy={proxy_label} latency_ms=0")
+        print(f"[FAIL] 今日调用次数已达上限（{usage.get('calls', 0)}/{gcfg['daily_call_limit']}）")
+        return 1
+
+    started = time.perf_counter()
+    _record_gemini_call(model, gcfg)
+    ok, reply, _, _, err_msg = _call_gemini_once(
+        "请只回复：Gemini 连通正常",
+        system_prompt="你是测试助手，回答简洁。",
+        model=model,
+        api_key=gcfg["api_key"],
+        timeout_sec=gcfg["timeout_sec"],
+        proxy_url=proxy_url,
+    )
+    latency_ms = round((time.perf_counter() - started) * 1000)
+    if ok and reply:
+        preview = _redact_secret(reply, gcfg["api_key"]).replace("\n", " ").strip()[:30]
+        print(f"model={model} proxy={proxy_label} latency_ms={latency_ms}")
+        print(f"reply_preview={preview}")
+        print("[PASS] Gemini 连通测试成功")
+        return 0
+
+    print(f"model={model} proxy={proxy_label} latency_ms={latency_ms}")
+    print(f"[FAIL] Gemini 连通测试失败：{err_msg}")
+    return 1
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="飞书 <-> 本机 双向桥")
     parser.add_argument("--dry-run", action="store_true", help="只处理不真正回发飞书")
-    parser.add_argument("--json", action="store_true", help="JSON 格式输出（用于 status）")
     parser.add_argument("--status", action="store_true", help="查看运行状态")
     parser.add_argument("--stop", action="store_true", help="停止守护进程")
     parser.add_argument("--self-test", action="store_true", help="只读自检（配置/鉴权/事件预检）")
+    parser.add_argument("--test-gemini", action="store_true", help="测试 Gemini API 连通性（不输出密钥）")
     parser.add_argument("--simulate", default="", help="模拟一条上行消息文本")
     parser.add_argument("--sender", default="", help="模拟发件人 open_id（默认白名单首个）")
     parser.add_argument("--chat-id", default="", help="模拟回发目标会话")
-
-    sub = parser.add_subparsers(dest="command", required=False)
-    sub.add_parser("start", parents=[shared], help="后台无窗口启动飞书双向桥")
-    sub.add_parser("stop", help="停止飞书双向桥守护进程")
-    sub.add_parser("restart", parents=[shared], help="重启飞书双向桥守护进程")
-    sub.add_parser("status", parents=[shared], help="查看运行状态与心跳 JSON")
-    sub.add_parser("run", parents=[shared], help="前台运行飞书双向桥主循环（默认行为）")
-    sub.add_parser("self-test", help="只读自检（配置/鉴权/事件预检）")
     return parser
 
 
 def main() -> int:
     configure_stdio()
     args = build_parser().parse_args()
-    as_json = bool(getattr(args, "json", False))
-    dry_run = bool(getattr(args, "dry_run", False))
-    cmd = getattr(args, "command", None)
 
-    if args.status or cmd == "status":
-        return cmd_status(as_json=as_json)
-    if args.stop or cmd == "stop":
+    if args.status:
+        return cmd_status()
+    if args.stop:
         return cmd_stop()
-    if cmd == "start":
-        return cmd_start(dry_run=dry_run)
-    if cmd == "restart":
-        return cmd_restart(dry_run=dry_run)
-    if args.self_test or cmd == "self-test":
+    if args.self_test:
         return cmd_self_test()
+    if args.test_gemini:
+        return cmd_test_gemini()
     if args.simulate:
-        return cmd_simulate(args.simulate, args.sender, args.chat_id, dry_run)
+        return cmd_simulate(args.simulate, args.sender, args.chat_id, args.dry_run)
 
     pid = read_pid()
     if pid and pid != os.getpid() and pid_alive(pid):
@@ -915,9 +2288,9 @@ def main() -> int:
     signal.signal(signal.SIGINT, _signal_handler)
     signal.signal(signal.SIGTERM, _signal_handler)
 
-    log(f"[START] feishu_bridge pid={os.getpid()} company={COMPANY_HOME} dry_run={dry_run}")
+    log(f"[START] feishu_bridge pid={os.getpid()} company={COMPANY_HOME} dry_run={args.dry_run}")
     try:
-        return consume_loop(cfg, dry_run=dry_run)
+        return consume_loop(cfg, dry_run=args.dry_run)
     finally:
         if read_pid() == os.getpid():
             try:

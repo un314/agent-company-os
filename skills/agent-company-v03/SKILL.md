@@ -54,7 +54,7 @@ py "08_机房\工具\v0.3\company.py" self-test
 ## 二、三池架构与自动协作模式
 
 - **`brains`（主大脑池，1~N）**：`google_gemini`（默认 primary）、`claude_brain`、`openai_codex`、`deepseek_r1`、`grok_brain` 及任意新增脑。`brain_mode: auto` 按启用数量自动切换 `single` / `dual_review` / `council`。
-- **`hands`（执行手池）**：`scripts` / `ollama` / `trae` / `gemini_flash` / `dsh` / `workbuddy` / `grok_free` / `deepseek_api` / `claude_auto`；禁用手的派单与记账返回 exit `3`。
+- **`hands`（执行手池）**：`scripts` / `ollama` / `trae` / `gemini_helium` / `gemini_flash` / `dsh` / `workbuddy` / `grok_free` / `deepseek_api` / `claude_auto`；禁用手的派单与记账返回 exit `3`。
 - **`channels`（渠道池）**：`feishu`、`local_exchange`、`github_mailbox` 开启；`wechat_work` / `clawchat` / `slack_discord` 预留。
 - **换脑铁律（先开后关）**：至少保留 1 个开启大脑；最后一个开启大脑禁止 `disable` / `remove`（exit `2`）。
 
