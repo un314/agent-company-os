@@ -1,21 +1,12 @@
-﻿<#
-.SYNOPSIS
-  Antigravity 汉化自动检测与更新自愈脚本（零黑框静默版）
-.DESCRIPTION
-  - 默认模式（由 launch-with-proxy.vbs 启动前同步调用）：
-    若当前版本已汉化，直接退出（不拖慢启动）；
-    若检测到官方自动更新覆盖了汉化（isLocalized=false），自动走本地代理拉取匹配补丁并应用。
-  - -DelaySec N -Relaunch 模式（用于当前正在运行时的延迟一键恢复）：
-    等待 N 秒后自动应用汉化并通过 launch-with-proxy.vbs 重新拉起全中文客户端。
-#>
-param(
+﻿param(
   [int]$DelaySec = 0,
   [switch]$Relaunch
 )
 
-$ErrorActionPreference = 'SilentlyContinue'
+$ErrorActionPreference = 'Continue'
 $nodeExe = 'C:\Users\dizey\AppData\Local\Programs\nodejs\node.exe'
-$locJs   = 'D:\智能体公司\08_机房\工具\antigravity-chinese\localize.js'
+$zhDir   = 'D:\智能体公司\08_机房\工具\antigravity-chinese'
+$locJs   = Join-Path $zhDir 'localize.js'
 $logFile = 'D:\智能体公司\09_杂物\工作记录_可随时清理\01_巡检与运行日志\antigravity_auto_zh.log'
 $launcherVbs = 'C:\Users\dizey\AppData\Local\AntigravityLauncher\launch-with-proxy.vbs'
 
@@ -27,7 +18,10 @@ function Write-Log($msg) {
   Add-Content -Path $logFile -Encoding UTF8 -Value "[$ts] $msg"
 }
 
-if (!(Test-Path $nodeExe) -or !(Test-Path $locJs)) { exit 0 }
+if (!(Test-Path $nodeExe) -or !(Test-Path $locJs)) {
+  Write-Log "缺少 node 或 localize.js，退出"
+  exit 1
+}
 
 $env:HTTP_PROXY  = 'http://127.0.0.1:7897'
 $env:HTTPS_PROXY = 'http://127.0.0.1:7897'
@@ -38,25 +32,32 @@ if ($DelaySec -gt 0) {
   Start-Sleep -Seconds $DelaySec
 }
 
-$raw = & $nodeExe $locJs --check-status 2>$null | Out-String
-if (!$raw) { exit 0 }
+Set-Location $zhDir
+$raw = (& $nodeExe $locJs --check-status 2>&1 | Out-String)
+Write-Log ("check-status 返回长度=" + $raw.Length)
 
-try {
-  $st = $raw | ConvertFrom-Json
-} catch {
+if ($raw -match '"isLocalized"\s*:\s*true') {
+  Write-Log "当前已是汉化状态，直接跳过"
   exit 0
 }
 
-if ($st.status.isLocalized -eq $true) {
-  # 已汉化，毫秒级跳过
-  exit 0
+if ($Relaunch) {
+  Write-Log "先结束 Antigravity 进程以解除 app.asar 文件锁..."
+  Get-Process -Name 'Antigravity','language_server*' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Seconds 2
 }
 
-Write-Log ("检测到未汉化/更新覆盖 (当前版本: {0})，开始静默恢复..." -f $st.status.appVersion)
-$out = & $nodeExe $locJs --auto-restore --fetch-remote 2>&1 | Out-String
-Write-Log ("auto-restore 退出码={0}" -f $LASTEXITCODE)
+Write-Log "执行 node localize.js --auto-restore --fetch-remote ..."
+$out = (& $nodeExe $locJs --auto-restore --fetch-remote 2>&1 | Out-String)
+$code = $LASTEXITCODE
+Write-Log ("auto-restore 退出码=$code")
+if ($out) {
+  $trimmed = $out.Trim()
+  if ($trimmed.Length -gt 600) { $trimmed = $trimmed.Substring(0, 600) }
+  Write-Log ("输出摘要: " + ($trimmed -replace "`r?`n", " | "))
+}
 
 if ($Relaunch -and (Test-Path $launcherVbs)) {
-  Write-Log "通过 launch-with-proxy.vbs 自动重启全中文 Antigravity"
+  Write-Log "通过 launch-with-proxy.vbs 重新拉起全中文 Antigravity..."
   Start-Process -FilePath 'wscript.exe' -ArgumentList "//B //Nologo `"$launcherVbs`"" -WindowStyle Hidden
 }
