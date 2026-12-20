@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_BASE_URL = "https://api.deepseek.com"
-DEFAULT_MODEL = "deepseek-chat"
+DEFAULT_MODEL = "deepseek-flash"
 DEFAULT_SYSTEM_PROMPT = (
     "You are a concise, accurate senior software engineering assistant. "
     "Follow instructions strictly, cite exact file paths and symbols, and avoid fluff."

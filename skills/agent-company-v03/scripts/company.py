@@ -240,6 +240,7 @@ PASSTHROUGH_PY: dict[str, tuple[str, list[str]]] = {
     "ollama": ("ollama_compress.py", []),
     "scout": ("github_scout.py", []),
     "codify": ("codify_to_vault.py", []),
+    "sync-github": ("sync_to_github.py", []),
 }
 
 
@@ -351,7 +352,7 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             "Pass-through subcommands:\n"
             "  init | switch | ledger | dispatch | sweep | bus | feishu |\n"
-            "  notify | deepseek | ollama | scout | codify | doctor | self-test\n"
+            "  notify | deepseek | ollama | scout | codify | sync-github | doctor | self-test\n"
             "Example: py company.py map --query feishu"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,

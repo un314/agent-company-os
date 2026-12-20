@@ -119,7 +119,7 @@ try {
         "--title", $TaskText,
         "--risk", $Risk,
         "--owner", "Gemini4Neon",
-        "--hand", "H5-Gemini4Neon",
+        "--hand", "antigravity_brain",
         "--source", "feishu-trae",
         "--json"
     )
@@ -167,9 +167,16 @@ try {
                 "X-Codeium-Csrf-Token" = $csrfToken
                 "Content-Type"         = "application/json; charset=utf-8"
             }
-            $null = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -Body ([System.Text.Encoding]::UTF8.GetBytes($bodyJson)) -TimeoutSec 10
+            $lsResp = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -Body ([System.Text.Encoding]::UTF8.GetBytes($bodyJson)) -TimeoutSec 10
+            $convId = ""
+            if ($lsResp) {
+                if ($lsResp.conversationId) { $convId = [string]$lsResp.conversationId }
+                elseif ($lsResp.conversation_id) { $convId = [string]$lsResp.conversation_id }
+                elseif ($lsResp.id) { $convId = [string]$lsResp.id }
+            }
             $dispatchMode = "antigravity-api"
-            Write-Output "[OK] Dispatched to Antigravity Local Server: $uri"
+            $convSuffix = if ($convId) { " (conversation_id=$convId)" } else { "" }
+            Write-Output "[OK] Dispatched to Antigravity Local Server: $uri$convSuffix"
         } catch {
             Write-Warning "Antigravity Local Server call failed ($($_.Exception.Message)); falling back to queue."
             $dispatchMode = "fallback-queue"
@@ -227,7 +234,7 @@ $checklistLines
         "--risk", $Risk,
         "--status", $taskObj.status,
         "--owner", "Gemini4Neon",
-        "--hand", "H5-Gemini4Neon",
+        "--hand", "antigravity_brain",
         "--summary", $summaryText
     )
     if ($useNotifyDryRun) {

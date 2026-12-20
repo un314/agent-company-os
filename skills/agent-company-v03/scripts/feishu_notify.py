@@ -14,6 +14,9 @@ import datetime as dt
 import hashlib
 import hmac
 import json
+import os
+import shutil
+import subprocess
 import sys
 import time
 import urllib.error
@@ -28,6 +31,7 @@ DEFAULT_CONFIG_PATH = paths_util.LOCAL_CONFIG_PATH
 EVENT_META: dict[str, tuple[str, str]] = {
     "accepted": ("接单回执", "blue"),
     "approval": ("L2/L3 卡点审批", "orange"),
+    "stale": ("任务超时提醒", "yellow"),
     "delivered": ("交付验收", "green"),
     "digest": ("每日汇总", "indigo"),
 }
@@ -123,6 +127,86 @@ def build_payload(args: argparse.Namespace, secret: str) -> dict[str, Any]:
     return payload
 
 
+def _clean_summary_for_dm(summary: str, max_lines: int = 3) -> str:
+    if not summary:
+        return ""
+    out: list[str] = []
+    for raw in summary.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith(("执行手：", "回执文件：", "最后更新：", "（本任务仅提醒", "⚠️ 任务超时未回执")):
+            continue
+        out.append(line.lstrip("- ").strip()[:160])
+        if len(out) >= max_lines:
+            break
+    return "\n".join(out)
+
+
+def build_plain_dm(args: argparse.Namespace) -> str:
+    """Build concise, human-friendly plain Chinese DM text (no jargon/IDs)."""
+    title = (args.title or "").strip() or (args.task_id or "当前任务")
+    summary = _clean_summary_for_dm(args.summary or "", max_lines=3)
+    if args.event == "delivered":
+        return f"✅ 搞定了：{title}\n{summary}" if summary else f"✅ 搞定了：{title}"
+    if args.event == "stale":
+        return f"⏸️ 有个活停住了：{title}\n很久没动静了（已自动静默，不再重复提醒）。需要继续或取消直接跟我说就行。"
+    if args.event == "approval":
+        base = f"✋ 需要你拍板：{title}"
+        if summary:
+            base += f"\n{summary}"
+        return base + "\n直接回复「同意」或「取消」就行。"
+    if args.event == "digest":
+        raw_sum = (args.summary or "").strip()
+        return f"📰 今日简报\n{raw_sum}" if raw_sum else f"📰 {title}"
+    return f"📌 {title}\n{summary}" if summary else f"📌 {title}"
+
+
+def resolve_lark_cli() -> str:
+    env = os.environ.get("LARK_CLI", "").strip()
+    if env and Path(env).exists():
+        return env
+    found = shutil.which("lark-cli")
+    if found:
+        return found
+    candidates: list[Path] = []
+    for root in (Path.home() / ".trae-cn" / "plugins", Path.home() / ".trae" / "plugins"):
+        if root.exists():
+            candidates.extend(root.glob("*/lark/*/bin/lark-cli.exe"))
+    if candidates:
+        return str(sorted(candidates)[-1])
+    return "lark-cli"
+
+
+def send_dm(chat_id: str, text: str, timeout: int = 30) -> tuple[bool, str]:
+    cmd = [
+        resolve_lark_cli(),
+        "im",
+        "+messages-send",
+        "--chat-id",
+        chat_id,
+        "--as",
+        "bot",
+        "--text",
+        text,
+        "--format",
+        "json",
+    ]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
+    if res.returncode != 0:
+        return False, (res.stderr or res.stdout).strip()[:200]
+    try:
+        data = json.loads(res.stdout)
+        if data.get("ok"):
+            return True, "sent"
+        return False, json.dumps(data.get("error", data), ensure_ascii=False)[:200]
+    except json.JSONDecodeError:
+        return True, "sent"
+
+
 def send_webhook(webhook_url: str, payload: dict[str, Any], timeout: int = 10) -> dict[str, Any]:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
@@ -166,6 +250,25 @@ def main() -> int:
 
     if args.dry_run:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+
+    muted_events = cfg.get("feishu_muted_events") or []
+    if args.webhook is None and isinstance(muted_events, list) and args.event in muted_events:
+        print(f"MUTED event={args.event} task_id={args.task_id or '-'}")
+        return 0
+
+    notify_mode = str(cfg.get("feishu_notify_mode") or "webhook").strip().lower()
+    dm_chat_id = str(cfg.get("feishu_dm_chat_id") or "").strip()
+    if args.webhook is None and notify_mode == "dm":
+        if not dm_chat_id:
+            print("ERROR: feishu_dm_chat_id is empty for dm mode.", file=sys.stderr)
+            return 2
+        dm_text = build_plain_dm(args)
+        ok, detail = send_dm(dm_chat_id, dm_text)
+        if not ok:
+            print(f"ERROR: Feishu DM failed: {detail}", file=sys.stderr)
+            return 1
+        print(f"SENT_DM event={args.event} task_id={args.task_id or '-'}")
         return 0
 
     if not webhook:
