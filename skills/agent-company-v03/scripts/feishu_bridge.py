@@ -1943,7 +1943,9 @@ def process_event(event: dict[str, Any], cfg: dict[str, Any], *, dry_run: bool, 
         return  # 忽略机器人自己/其它应用的消息，防回环
 
     chat_id = str(event.get("chat_id") or "")
-    text = str(event.get("content") or "").strip()
+    raw_content = str(event.get("content") or "")
+    # 自动剥离飞书群聊 @机器人 占位符（如 @_user_1 ），确保私聊与群聊 @ 均能精准识别
+    text = re.sub(r"@_user_\d+\s*", "", raw_content).strip()
     if not chat_id or not text:
         return
 
