@@ -102,14 +102,22 @@ HAND_EXCHANGE_SUBDIRS = {
 
 EVENT_KEY = "im.message.receive_v1"
 SYSTEM_PROMPT = (
-    "你是阿洋的私人智能体公司值班助理哈基米。回答简洁、中文、可直接执行；"
+    "你是阿洋的私人智能体公司值班助理哈基米。回答简洁、中文、事实驱动；"
     "不要输出任何密钥、令牌或内部配置；涉及高风险操作先给出确认建议。\n"
-    "【权限硬边界（严禁伪执行幻觉）】\n"
-    "1. 当前纯文本 chat 对话路由本身【没有】本机文件系统写入、建目录、改代码或桌面软件操控权限，也无法直接启动本机后台执行。\n"
-    "2. 【严禁】口头承诺或谎称“我已建好文件夹 / 我已落盘 / 我已发给反重力 / 我立刻写入”。\n"
-    "3. 凡涉及建目录、立项、写项目文件/商业计划书、操作桌面软件（如 Blender）或派给反重力/Trae/DSH/WorkBuddy/脚本等执行手的操作：\n"
-    "   - 若消息未命中派单路由，必须如实说明当前纯文本对话无本机落盘与执行权限，需由对应执行手处理；\n"
-    "   - 引导阿洋改用明确派单前缀重新发送（如 `任务: ...`、`立项: ...`、`交给反重力: ...`、`交给dsh: ...`、`交给trae: ...`、`交给workbuddy: ...`、`交给脚本: ...`）。"
+    "【硬性准则】\n"
+    "1. 严禁要求用户使用任何固定前缀或特定格式（严禁说“请加 `任务:` / `交给dsh:` / `立项:` 前缀重发”），用户发自然语言即可。\n"
+    "2. 当前纯文本对话分支仅用于回答概念性问答与日常交流，严禁谎称自己已经修改了文件或执行了本机命令。"
+)
+
+INTENT_CLASSIFIER_PROMPT = (
+    "你是飞书消息语义意图路由器。请结合最近对话上下文，判断用户最新一条自然语言消息是「需要动手执行的任务(task)」还是「纯文字聊天问答(chat)」，"
+    "并识别用户是否自然点名了特定执行手。\n"
+    "严格只输出一行合法 JSON，不要 markdown 代码块，不要任何多余解释：\n"
+    '{"route":"task"|"chat","hand":"antigravity_brain"|"dsh"|"trae"|"workbuddy"|"scripts","reason":"10字以内理由"}\n'
+    "【判定规则】\n"
+    "1. 只要消息需要查看/检查/分析本机电脑、仓库、文件夹、代码、日志、进程、GitHub状态，或需要修改/清理/整理/安装/运行/部署/推进前文任务/调用本地算力或执行手（即使是用疑问句问“我们仓库里有没有冗余文件？”“帮我看看电脑怎么了”），一律判为 route=\"task\"。\n"
+    "2. 仅当消息属于纯寒暄（你好/在吗/你能听到我说话吗）、纯确认机制/模型身份（你用的是哪个模型？/你会转给主脑对吧？）、或完全无需读取本机任何真实文件/状态的纯知识闲聊时，才判为 route=\"chat\"。\n"
+    "3. hand 字段：若用户明确提到 DSH/运营台 -> \"dsh\"；提到 Trae/字节 -> \"trae\"；提到 WorkBuddy/腾讯/企微 -> \"workbuddy\"；提到脚本 -> \"scripts\"；其余默认 \"antigravity_brain\"。"
 )
 QUANT_DIR = Path(r"D:\工作区文件\个人量化趋势研究系统")
 DEFAULT_RELATIONSHIP_MEMORY_DIR = Path(r"D:\工作区文件\5-情感记忆与关系状态系统")
@@ -1859,6 +1867,54 @@ def is_task_route(text: str) -> bool:
     return False
 
 
+def classify_intent_with_llm(text: str, cfg: dict[str, Any] | None = None) -> tuple[str, str, str]:
+    """用极速大模型做自然语言语义意图分类，返回 (route, target_hand, reason)。
+    仅在未命中 ping/记忆/显式前缀/体检/量化 时调用；若网络/API失败则自动回退到规则兜底。
+    """
+    stripped = (text or "").strip()
+    if not stripped:
+        return "chat", "antigravity_brain", "empty"
+    if _is_ping(stripped):
+        return "ping", "antigravity_brain", "ping"
+    if _has_explicit_memory_prefix(stripped)[0]:
+        return "memory", "antigravity_brain", "memory_prefix"
+    target_hand, parsed_body, has_prefix = split_task_target(stripped)
+    if has_prefix:
+        return ("task" if parsed_body else "chat"), target_hand, "explicit_prefix"
+    if _is_doctor(stripped):
+        return "doctor", "antigravity_brain", "doctor"
+    if _is_quant(stripped):
+        return "quant", "antigravity_brain", "quant"
+
+    # 极短纯寒暄直接跳过 LLM 分类，零延迟走 chat
+    if len(stripped) <= 6 and stripped.rstrip("？?！!。.") in ("你好", "在吗", "在不在", "哈喽", "hi", "hello", "好的", "收到", "谢谢", "嗯", "哦"):
+        return "chat", "antigravity_brain", "short_greeting"
+
+    config = cfg if cfg is not None else load_config()
+    recent_ctx = _read_recent_chat_turns(STATE_DIR / "chat_inbox.jsonl", limit=4)
+    user_payload = f"{recent_ctx}\n\n【用户最新消息】\n{stripped}" if recent_ctx else f"【用户最新消息】\n{stripped}"
+    try:
+        raw = _gemini_chat(user_payload, system_prompt=INTENT_CLASSIFIER_PROMPT, config=config)
+        if raw:
+            m = re.search(r"\{.*\}", raw, re.S)
+            if m:
+                data = json.loads(m.group(0))
+                route = str(data.get("route") or "").strip().lower()
+                hand = str(data.get("hand") or "antigravity_brain").strip().lower()
+                reason = str(data.get("reason") or "llm").strip()[:40]
+                if route in ("task", "chat"):
+                    if hand not in ("antigravity_brain", "dsh", "trae", "workbuddy", "scripts"):
+                        hand = "antigravity_brain"
+                    return route, hand, f"llm:{reason}"
+    except Exception as exc:  # noqa: BLE001
+        log(f"[WARN] LLM 语义意图分类降级为规则兜底：{exc}")
+
+    # 兜底回退到已有正则/关键词规则
+    if is_task_route(stripped):
+        return "task", "antigravity_brain", "fallback_rule"
+    return "chat", "antigravity_brain", "fallback_chat"
+
+
 def detect_route(text: str) -> str:
     stripped = text.strip()
     if _is_ping(stripped):
@@ -1957,42 +2013,85 @@ def process_event(event: dict[str, Any], cfg: dict[str, Any], *, dry_run: bool, 
 
     preview = text.replace("\n", " ")[:60]
     log(f"[RECV] chat={chat_id[:10]}… len={len(text)} text={preview}")
-    route = detect_route(text)
+    route, llm_hand, intent_reason = classify_intent_with_llm(text, cfg=cfg)
+    log(f"[INTENT] route={route} hand={llm_hand} reason={intent_reason}")
 
-    sdk_ready, task_body, risk, checklist = _should_run_antigravity_sdk(text)
-    if sdk_ready and not dry_run:
-        task_id = _create_sdk_ledger_task(task_body, risk, checklist, sender)
-        ack_text = (
-            f"已接单并启动 Antigravity 真身就地执行（任务号：{task_id or 'SDK'}）\n"
-            f"目标：{_short_title(task_body, max_len=36)}"
-        )
+    if route == "task":
+        parsed_hand, parsed_body, has_prefix = split_task_target(text)
+        effective_hand = parsed_hand if has_prefix else llm_hand
+        task_body = parsed_body if has_prefix else text
+        risk = _infer_task_risk(task_body)
+        checklist = _extract(r"检查项\s*[:：]\s*(.+)", task_body)
+
+        if effective_hand == "antigravity_brain" and risk == "L1" and _sdk_worker_available() and not dry_run:
+            task_id = _create_sdk_ledger_task(task_body, risk, checklist, sender)
+            ack_text = (
+                f"已接单并启动 Antigravity 真身就地执行（任务号：{task_id or 'SDK'}）\n"
+                f"目标：{_short_title(task_body, max_len=36)}"
+            )
+            ack_idem = f"{message_id}-ack" if message_id else ""
+            ack_ok, _ = feishu_send(chat_id, ack_text, dry_run=dry_run, idem=ack_idem)
+            log(f"[ACK-SDK] chat={chat_id[:10]}… task={task_id} ok={ack_ok}")
+            worker_thread = threading.Thread(
+                target=_run_sdk_task_background,
+                kwargs={
+                    "task_id": task_id,
+                    "task_body": task_body,
+                    "checklist": checklist,
+                    "raw_text": text,
+                    "chat_id": chat_id,
+                    "message_id": message_id,
+                    "dry_run": dry_run,
+                    "cfg": cfg,
+                },
+                daemon=True,
+            )
+            worker_thread.start()
+            return
+
+        # 非 SDK 直跑（如指定 DSH/Trae/WorkBuddy/Scripts 或 L2/L3 审批任务）直接走 handle_task
         ack_idem = f"{message_id}-ack" if message_id else ""
-        ack_ok, _ = feishu_send(chat_id, ack_text, dry_run=dry_run, idem=ack_idem)
-        log(f"[ACK-SDK] chat={chat_id[:10]}… task={task_id} ok={ack_ok}")
-        worker_thread = threading.Thread(
-            target=_run_sdk_task_background,
-            kwargs={
-                "task_id": task_id,
-                "task_body": task_body,
-                "checklist": checklist,
-                "raw_text": text,
-                "chat_id": chat_id,
+        ack_ok, _ = feishu_send(chat_id, f"已识别为任务（目标手：{effective_hand}），正在处理…", dry_run=dry_run, idem=ack_idem)
+        log(f"[ACK] chat={chat_id[:10]}… hand={effective_hand} ok={ack_ok}")
+        try:
+            reply = handle_task(task_body, sender, dry_run=dry_run, cfg=cfg, target_hand=effective_hand)
+        except Exception as exc:  # noqa: BLE001
+            log(f"[ERROR] 任务处理异常 {exc}")
+            reply = f"本机任务处理异常：{exc}"
+        ok, _ = feishu_send(chat_id, reply, dry_run=dry_run, idem=message_id)
+        log(f"[SENT] chat={chat_id[:10]}… ok={ok} chars={len(reply)}")
+        append_chat_inbox(
+            STATE_DIR,
+            {
+                "ts": now_text(),
                 "message_id": message_id,
-                "dry_run": dry_run,
-                "cfg": cfg,
+                "chat_id": chat_id,
+                "route": "task",
+                "user_text": text,
+                "reply_text": reply,
             },
-            daemon=True,
         )
-        worker_thread.start()
+        if not dry_run:
+            record_memory_interaction(cfg, text, assistant_text=reply)
         return
 
-    ack_text = slow_route_ack(text)
+    ack_text = slow_route_ack(text) if route in ("doctor", "quant") else None
     if ack_text:
         ack_idem = f"{message_id}-ack" if message_id else ""
         ack_ok, _ = feishu_send(chat_id, ack_text, dry_run=dry_run, idem=ack_idem)
         log(f"[ACK] chat={chat_id[:10]}… ok={ack_ok}")
     try:
-        reply = route_message(text, sender, dry_run=dry_run, cfg=cfg)
+        if route == "ping":
+            reply = route_message("ping", sender, dry_run=dry_run, cfg=cfg)
+        elif route == "memory":
+            _, mem_body = _has_explicit_memory_prefix(text)
+            reply = handle_memory_note(mem_body, config=cfg, dry_run=dry_run)
+        elif route == "doctor":
+            reply = handle_doctor()
+        elif route == "quant":
+            reply = handle_quant()
+        else:
+            reply = handle_chat(text, config=cfg)
     except Exception as exc:  # noqa: BLE001 - 单条消息失败不影响守护进程
         log(f"[ERROR] 路由异常 {exc}")
         reply = f"本机处理异常：{exc}"
