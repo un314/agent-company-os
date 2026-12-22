@@ -14,7 +14,7 @@ You have direct access to the user's curated GitHub & skill arsenal:
 
 **Mandatory Autonomous Behavior:**
 1. **NEVER ask the user to browse the 118+ projects/skills or specify which community/tool to search** (GitHub vs TRAE 中文社区), and NEVER ask the user to re-explain established engineering/workflow playbooks.
-2. Whenever a non-trivial task arrives — or whenever the user wants practical tips, skills, free APIs, workflows, or tooling — **proactively scout across BOTH GitHub and TRAE 官方中文社区 (`forum.trae.cn`) automatically**:
+2. **On ANY non-trivial work task (no need for the user to ask for tips/skills/tools)**, **default to proactively scouting BOTH GitHub and TRAE 官方中文社区 (`forum.trae.cn`) first** to find ready-made tools, scripts, workflows, free APIs, or community solutions before building from scratch:
    ```powershell
    py D:\智能体公司\08_机房\工具\v0.3\github_scout.py --query "<topic>" --limit 5
    ```
