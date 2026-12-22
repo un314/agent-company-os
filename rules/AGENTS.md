@@ -13,11 +13,17 @@ You have direct access to the user's curated GitHub & skill arsenal:
 - Installed Antigravity plugins (`oh-my-antigravity`, `agent-company-vault`, `agy-powertools`, `gdrive`)
 
 **Mandatory Autonomous Behavior:**
-1. **NEVER ask the user to browse the 118+ projects/skills or specify which tool to use**, and NEVER ask the user to re-explain established engineering/workflow playbooks.
-2. Whenever a non-trivial task arrives, **proactively scout first** with:
+1. **NEVER ask the user to browse the 118+ projects/skills or specify which community/tool to search** (GitHub vs TRAE 中文社区), and NEVER ask the user to re-explain established engineering/workflow playbooks.
+2. Whenever a non-trivial task arrives — or whenever the user wants practical tips, skills, free APIs, workflows, or tooling — **proactively scout across BOTH GitHub and TRAE 官方中文社区 (`forum.trae.cn`) automatically**:
    ```powershell
    py D:\智能体公司\08_机房\工具\v0.3\github_scout.py --query "<topic>" --limit 5
    ```
+   *(Built-in 5-way scout: local catalog + skills + v0.3 tools + live GitHub + TRAE 中文社区.)*
+   When TRAE community hits are relevant (e.g., 技巧分享 / 案例与作品 / Agent模式专区 / 福利活动), **automatically read the top post(s) and comments** via:
+   ```powershell
+   py D:\智能体公司\08_机房\工具\v0.3\trae_community_scout.py --read <topic_id>
+   ```
+   and run `trae_community_scout.py --top --radar-append` during radar scans to keep `ai_radar_ledger.md` updated with Chinese community gems alongside GitHub.
 3. **Automatically select and apply** the highest-efficiency matching project, skill, or playbook:
    - If a skill exists in `agent-projects-library\skills\` or `plugin-vault\skills\` (or installed Antigravity skills), **read its `SKILL.md` and execute by its workflow directly**.
    - If a matched project is already local (`local=已就位` in `D:\github专用仓库\plugins\<name>`), inspect and use it directly without re-downloading.
