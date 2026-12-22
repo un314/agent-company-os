@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-v0.5 GitHub, Agent-Company-OS & Agent-Projects-Library Scout (zero external dependencies).
+v0.5 GitHub, Agent-Company-OS, Agent-Projects-Library & TRAE Community Scout (zero external dependencies).
 
-Searches 4 sources before building any new tool or workflow:
+Searches 5 sources before building any new tool or workflow:
 1. <agent-projects-library>/catalog/manifest.json (fallback: <vault>/manifest.json)
 2. <agent-company-os>/skills/*/SKILL.md + <agent-projects-library>/skills/*/SKILL.md
 3. 08_机房/工具/v0.3/* (resolved dynamically via paths_util)
 4. Live GitHub repositories via `gh search repos` (with 127.0.0.1:7897 proxy fallback)
+5. TRAE 中文社区 (forum.trae.cn, 5s timeout, silent degradation on failure)
 """
 
 from __future__ import annotations
@@ -447,6 +448,25 @@ def _format_gh_repos(raw: Any) -> list[dict[str, Any]]:
     return out
 
 
+def run_trae_search(
+    query: str,
+    limit: int,
+    timeout: float = 5.0,
+) -> tuple[list[dict[str, Any]], str, str]:
+    """Search forum.trae.cn via trae_community_scout with 5s timeout and silent fallback."""
+    try:
+        import trae_community_scout  # type: ignore[import-not-found]
+    except Exception as exc:
+        return [], "error", f"trae_community_scout 不可用: {exc}"
+
+    try:
+        res = trae_community_scout.search_community(query, limit=limit, timeout=timeout)
+        items = res.get("items") or []
+        return list(items), "ok", ""
+    except Exception as exc:
+        return [], "error", str(exc)
+
+
 def format_text_report(payload: dict[str, Any]) -> str:
     """Render concise human-readable scout output."""
     lines: list[str] = [
@@ -498,6 +518,24 @@ def format_text_report(payload: dict[str, Any]) -> str:
         if item.get("fetch_command"):
             lines.append(f"    拉取: {item['fetch_command']}")
 
+    if payload.get("with_trae"):
+        trae_hits = sources.get("trae_community") or []
+        trae_status = payload.get("trae_status", "skipped")
+        lines.append(
+            f"\n[5] TRAE 中文社区 (forum.trae.cn, status={trae_status}) ({len(trae_hits)} hit(s))"
+        )
+        if payload.get("trae_error"):
+            lines.append(f"  [WARN] {payload['trae_error']}")
+        if not trae_hits:
+            lines.append("  (none)")
+        for item in trae_hits:
+            noise_tag = " [求助/反馈]" if item.get("is_noise") else ""
+            lines.append(
+                f"  - [#{item['id']}] [{item['category']}]{noise_tag} "
+                f"(赞{item['likes']}/回复{item['replies']}): {item['title']}"
+            )
+            lines.append(f"    链接: {item['url']}")
+
     lines.append(f"\n[清理临时仓库] {payload['clean_command']}")
     return "\n".join(lines)
 
@@ -526,6 +564,19 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=DEFAULT_V03_DIR,
         help="Override local v0.3 tools directory",
+    )
+    parser.add_argument(
+        "--with-trae",
+        dest="with_trae",
+        action="store_true",
+        default=True,
+        help="Include TRAE Chinese community (forum.trae.cn) search (default: enabled, 5s timeout)",
+    )
+    parser.add_argument(
+        "--no-trae",
+        dest="with_trae",
+        action="store_false",
+        help="Disable TRAE Chinese community search",
     )
     return parser
 
@@ -560,6 +611,10 @@ def main() -> int:
 
     local_hits = search_local_v03(args.v03_dir, tokens, args.limit)
     gh_hits, gh_status, gh_err = run_gh_search(query, args.limit)
+    if args.with_trae:
+        trae_hits, trae_status, trae_err = run_trae_search(query, args.limit, timeout=5.0)
+    else:
+        trae_hits, trae_status, trae_err = [], "disabled", ""
 
     payload: dict[str, Any] = {
         "query": query,
@@ -567,14 +622,18 @@ def main() -> int:
         "tokens": tokens,
         "vault_root": str(vault_root) if vault_root else None,
         "library_root": str(library_root) if library_root else None,
+        "with_trae": args.with_trae,
         "sources": {
             "manifest": manifest_hits,
             "vault_skills": skill_hits,
             "local_v03": local_hits,
             "github": gh_hits,
+            "trae_community": trae_hits,
         },
         "github_status": gh_status,
         "github_error": gh_err,
+        "trae_status": trae_status,
+        "trae_error": trae_err,
         "clean_command": clean_command(fetch_script),
     }
 
