@@ -9,18 +9,27 @@ $TemplateConfigPath = Join-Path $ConfigDir "company_config.template.json"
 $ToolDir = Join-Path $CompanyRoot "08_机房\工具\v0.3"
 $LedgerScript = Join-Path $ToolDir "task_ledger.py"
 $NotifyScript = Join-Path $ToolDir "feishu_notify.py"
-$StartScript = Join-Path $ToolDir "start_antigravity_task.ps1"
 $OllamaScript = Join-Path $ToolDir "ollama_compress.py"
 $ScoutScript = Join-Path $ToolDir "github_scout.py"
 $CodifyScript = Join-Path $ToolDir "codify_to_vault.py"
 $HandSwitchScript = Join-Path $ToolDir "hand_switch.py"
 $InitScript = Join-Path $ToolDir "init_company.py"
 $CompanyScript = Join-Path $ToolDir "company.py"
-$ClosedLoopBusScript = Join-Path $ToolDir "closed_loop_bus.py"
+$SkillAuditScript = Join-Path $ToolDir "skill_audit_lite.py"
+$DeepSeekAgentScript = Join-Path $ToolDir "deepseek_agent_worker.py"
 $DoctorScript = Join-Path $ToolDir "company_doctor.ps1"
 $ProdLedgerPath = Join-Path $CompanyRoot "_同步\tasks_v03.json"
 $ProdBoardPath = Join-Path $CompanyRoot "04_工作面\v0.3_任务总看板.md"
 $QueueDir = Join-Path $CompanyRoot "_交换区\Antigravity-待接单"
+$DeprecatedScripts = @(
+    "closed_loop_bus.py",
+    "closed_loop_sweep.ps1",
+    "start_antigravity_task.ps1",
+    "antigravity_sdk_worker.py",
+    "feishu_bridge.py",
+    "wait_for_ticket.py",
+    "watch_inbox.ps1"
+)
 
 $Results = New-Object System.Collections.ArrayList
 
@@ -28,9 +37,10 @@ function Add-TestResult {
     param(
         [string]$Name,
         [bool]$Passed,
-        [string]$Detail
+        [string]$Detail,
+        [string]$StatusOverride = ""
     )
-    $status = if ($Passed) { "PASS" } else { "FAIL" }
+    $status = if ($StatusOverride) { $StatusOverride } elseif ($Passed) { "PASS" } else { "FAIL" }
     [void]$Results.Add([PSCustomObject]@{
         Test   = $Name
         Status = $status
@@ -39,8 +49,28 @@ function Add-TestResult {
     Write-Output "[$status] $Name - $Detail"
 }
 
+function Test-TcpPortFast {
+    param(
+        [string]$HostName = "127.0.0.1",
+        [int]$Port = 11434,
+        [int]$TimeoutMs = 500
+    )
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $iar = $client.BeginConnect($HostName, $Port, $null, $null)
+        $connected = $iar.AsyncWaitHandle.WaitOne($TimeoutMs, $false)
+        if (-not $connected) { return $false }
+        $client.EndConnect($iar)
+        return $true
+    } catch {
+        return $false
+    } finally {
+        $client.Close()
+    }
+}
+
 Write-Output "=============================================="
-Write-Output "  智能体公司 v0.3 自动化端到端自检 (Self-Test)"
+Write-Output "  智能体公司 自动化端到端自检 (Self-Test)"
 Write-Output "=============================================="
 
 # Test 1: Config validation & security baseline
@@ -53,9 +83,15 @@ try {
     Add-TestResult -Name "1. Config & Security Baseline" -Passed $false -Detail $_.Exception.Message
 }
 
-# Test 2: task_ledger.py full lifecycle + cleanup
+# Test 2: task_ledger.py full lifecycle + restore to original count
 $createdId = $null
 try {
+    $beforeCount = 0
+    if (Test-Path -LiteralPath $ProdLedgerPath) {
+        $beforeObj = ([System.IO.File]::ReadAllText($ProdLedgerPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
+        $beforeCount = @($beforeObj.tasks).Count
+    }
+
     $createOut = & py $LedgerScript create --title "自检临时任务" --risk L1 --owner "Gemini4Neon" --checklist "步骤一;步骤二" --json
     if ($LASTEXITCODE -ne 0) { throw "create failed ($LASTEXITCODE)" }
     $createdObj = ($createOut -join "`n") | ConvertFrom-Json
@@ -78,19 +114,22 @@ try {
     $boardContent = if ($boardExists) { [System.IO.File]::ReadAllText($ProdBoardPath, [System.Text.Encoding]::UTF8) } else { "" }
     $boardHasTask = $boardContent.Contains($createdId)
 
-    # Clean up dummy task so production ledger stays clean
+    # Delete dummy task and verify production ledger count returns to pre-test value
     $null = & py $LedgerScript delete --id $createdId
     if ($LASTEXITCODE -ne 0) { throw "delete cleanup failed ($LASTEXITCODE)" }
+    $removedId = $createdId
     $createdId = $null
 
     $afterClean = ([System.IO.File]::ReadAllText($ProdLedgerPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
-    $cleanOk = ($afterClean.tasks.Count -eq 0) -and $boardExists -and $boardHasTask -and ($showObj.status -eq "in_progress")
-    Add-TestResult -Name "2. task_ledger.py Lifecycle & Cleanup" -Passed $cleanOk -Detail "create/update/list/show/digest/delete OK; production ledger clean (tasks=$($afterClean.tasks.Count))"
+    $afterCount = @($afterClean.tasks).Count
+    $residual = @($afterClean.tasks | Where-Object { $_.id -eq $removedId }).Count
+    $cleanOk = ($afterCount -eq $beforeCount) -and ($residual -eq 0) -and $boardExists -and $boardHasTask -and ($showObj.status -eq "in_progress")
+    Add-TestResult -Name "2. task_ledger.py Lifecycle & Restore" -Passed $cleanOk -Detail "create/update/list/show/digest/delete OK; tasks restored ($beforeCount -> $afterCount, residual=$residual)"
 } catch {
     if ($createdId) {
         & py $LedgerScript delete --id $createdId 2>$null | Out-Null
     }
-    Add-TestResult -Name "2. task_ledger.py Lifecycle & Cleanup" -Passed $false -Detail $_.Exception.Message
+    Add-TestResult -Name "2. task_ledger.py Lifecycle & Restore" -Passed $false -Detail $_.Exception.Message
 }
 
 # Test 3: feishu_notify.py --dry-run across all 4 event types + HMAC signature check
@@ -111,34 +150,64 @@ try {
     Add-TestResult -Name "3. feishu_notify.py Dry-Run & HMAC Sign" -Passed $false -Detail $_.Exception.Message
 }
 
-# Test 4: start_antigravity_task.ps1 -DryRun
+# Test 4: Deprecated scripts removed + isolated ledger does not mutate production
+$tmpLedger4 = $null
+$tmpBoard4 = $null
 try {
     $queueBefore = @(Get-ChildItem -Path $QueueDir -Filter "TASK-*.md" -ErrorAction SilentlyContinue).Count
-    $locCfg4 = [System.IO.File]::ReadAllText($LocalConfigPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-    $allowedList4 = @($locCfg4.allowed_feishu_open_ids | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-    $startArgs4 = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $StartScript, "-TaskText", "自检上行任务", "-Risk", "L1", "-Checklist", "校验环境;生成回执", "-DryRun")
-    if ($allowedList4.Count -gt 0) {
-        $startArgs4 += @("-SenderId", [string]$allowedList4[0])
-    }
-    $startOut = & powershell @startArgs4
-    $exitCode = $LASTEXITCODE
+    $prodBefore4 = if (Test-Path -LiteralPath $ProdLedgerPath) {
+        @(([System.IO.File]::ReadAllText($ProdLedgerPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json).tasks).Count
+    } else { 0 }
+
+    $remainingDeprecated = @($DeprecatedScripts | Where-Object { Test-Path -LiteralPath (Join-Path $ToolDir $_) })
+
+    $guid4 = [Guid]::NewGuid().ToString("N")
+    $tmpLedger4 = Join-Path $env:TEMP "ledger_iso_selftest_$guid4.json"
+    $tmpBoard4 = Join-Path $env:TEMP "board_iso_selftest_$guid4.md"
+    $cOut4 = & py $LedgerScript --ledger $tmpLedger4 --board $tmpBoard4 create --title "隔离账本校验" --risk L1 --json
+    $cExit4 = $LASTEXITCODE
+    $cObj4 = ($cOut4 -join "`n") | ConvertFrom-Json
+    $null = & py $LedgerScript --ledger $tmpLedger4 --board $tmpBoard4 delete --id $cObj4.id
+    $dExit4 = $LASTEXITCODE
+
     $queueAfter = @(Get-ChildItem -Path $QueueDir -Filter "TASK-*.md" -ErrorAction SilentlyContinue).Count
-    $prodAfter = ([System.IO.File]::ReadAllText($ProdLedgerPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
-    $startOk = ($exitCode -eq 0) -and ($queueAfter -eq $queueBefore) -and ($prodAfter.tasks.Count -eq 0)
-    Add-TestResult -Name "4. start_antigravity_task.ps1 -DryRun" -Passed $startOk -Detail "exit=$exitCode, queue unchanged ($queueAfter), prod ledger clean ($($prodAfter.tasks.Count))"
+    $prodAfter4 = if (Test-Path -LiteralPath $ProdLedgerPath) {
+        @(([System.IO.File]::ReadAllText($ProdLedgerPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json).tasks).Count
+    } else { 0 }
+
+    $t4Ok = ($remainingDeprecated.Count -eq 0) -and ($cExit4 -eq 0) -and ($dExit4 -eq 0) -and ($queueAfter -eq $queueBefore) -and ($prodAfter4 -eq $prodBefore4)
+    Add-TestResult -Name "4. Deprecated Scripts Removed & Isolated Ledger" -Passed $t4Ok -Detail "deprecated_left=$($remainingDeprecated.Count), iso_crud=($cExit4,$dExit4), queue=$queueBefore->$queueAfter, prod_tasks=$prodBefore4->$prodAfter4"
 } catch {
-    Add-TestResult -Name "4. start_antigravity_task.ps1 -DryRun" -Passed $false -Detail $_.Exception.Message
+    Add-TestResult -Name "4. Deprecated Scripts Removed & Isolated Ledger" -Passed $false -Detail $_.Exception.Message
+} finally {
+    foreach ($p in @($tmpLedger4, $tmpBoard4)) {
+        if ($p -and (Test-Path -LiteralPath $p)) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
+    }
 }
 
-# Test 5: ollama_compress.py --check
+# Test 5: ollama_compress.py --check (SKIP when local port 11434 is not listening)
 try {
-    $ollamaOut = & py $OllamaScript --check
-    $ollamaCode = $LASTEXITCODE
-    if ($ollamaCode -eq 0) {
-        $info = ($ollamaOut -join "`n") | ConvertFrom-Json
-        Add-TestResult -Name "5. ollama_compress.py --check" -Passed ($info.ok -eq $true) -Detail "Ollama online at $($info.endpoint), model $($info.configured_model) installed"
+    $ollamaHost = "127.0.0.1"
+    $ollamaPort = 11434
+    if (Test-Path -LiteralPath $LocalConfigPath) {
+        $locCfg5 = [System.IO.File]::ReadAllText($LocalConfigPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        if (-not [string]::IsNullOrWhiteSpace([string]$locCfg5.ollama_endpoint)) {
+            $u = [Uri]([string]$locCfg5.ollama_endpoint)
+            if ($u.Host) { $ollamaHost = $u.Host }
+            if ($u.Port -gt 0) { $ollamaPort = $u.Port }
+        }
+    }
+    if (-not (Test-TcpPortFast -HostName $ollamaHost -Port $ollamaPort -TimeoutMs 500)) {
+        Add-TestResult -Name "5. ollama_compress.py --check" -Passed $true -StatusOverride "SKIP" -Detail "本机 Ollama 服务未启动（${ollamaHost}:${ollamaPort} 未监听），跳过在线检查"
     } else {
-        Add-TestResult -Name "5. ollama_compress.py --check" -Passed $false -Detail "exit=$ollamaCode output=$($ollamaOut -join ' ')"
+        $ollamaOut = & py $OllamaScript --check
+        $ollamaCode = $LASTEXITCODE
+        if ($ollamaCode -eq 0) {
+            $info = ($ollamaOut -join "`n") | ConvertFrom-Json
+            Add-TestResult -Name "5. ollama_compress.py --check" -Passed ($info.ok -eq $true) -Detail "Ollama online at $($info.endpoint), model $($info.configured_model) installed"
+        } else {
+            Add-TestResult -Name "5. ollama_compress.py --check" -Passed $false -Detail "exit=$ollamaCode output=$($ollamaOut -join ' ')"
+        }
     }
 } catch {
     Add-TestResult -Name "5. ollama_compress.py --check" -Passed $false -Detail $_.Exception.Message
@@ -305,25 +374,25 @@ try {
 
     $ErrorActionPreference = $oldEap9
 
-    # 9e) refresh production boards and verify feishu secrets / cost-saving defaults remain intact
+    # 9e) refresh production boards and verify structure & primary brain defaults
     $statusProdOut = & py $HandSwitchScript status 2>&1
     $statusProdExit = $LASTEXITCODE
     $renderProdOut = & py $LedgerScript render 2>&1
     $renderProdExit = $LASTEXITCODE
 
     $locAfter = [System.IO.File]::ReadAllText($LocalConfigPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-    $webhookOk = -not [string]::IsNullOrWhiteSpace($locAfter.feishu_webhook_url)
-    $secretOk = -not [string]::IsNullOrWhiteSpace($locAfter.feishu_secret)
-    $allowedOk = @($locAfter.allowed_feishu_open_ids).Count -ge 1
-    $googleOnlyOk = (@($locAfter.brains.PSObject.Properties | Where-Object { $_.Value.enabled }).Count -eq 1) -and ($locAfter.brains.google_gemini.enabled -eq $true) -and ($locAfter.channels.feishu.enabled -eq $true)
+    $structOk = ($null -ne $locAfter.brains) -and ($null -ne $locAfter.hands) -and ($null -ne $locAfter.channels)
+    $deprecatedKeysAbsent = (-not ($locAfter.PSObject.Properties.Name -contains "feishu_task_backend")) -and (-not ($locAfter.PSObject.Properties.Name -contains "feishu_chat_backend"))
+    $googleOnlyOk = (@($locAfter.brains.PSObject.Properties | Where-Object { $_.Value.enabled }).Count -eq 1) -and ($locAfter.brains.google_gemini.enabled -eq $true) -and ($locAfter.brains.google_gemini.primary -eq $true)
+    $dshDisabledOk = ($null -eq $locAfter.hands.dsh) -or ($locAfter.hands.dsh.enabled -eq $false)
 
     $brainBoardPath = Join-Path $CompanyRoot "02_主脑\当前大脑与渠道状态看板.md"
     $handBoardPath = Join-Path $CompanyRoot "03_手\当前手开关状态看板.md"
     $boardsOk = (Test-Path $brainBoardPath) -and (Test-Path $handBoardPath)
-    $prodOk = ($statusProdExit -eq 0) -and ($renderProdExit -eq 0) -and $webhookOk -and $secretOk -and $allowedOk -and $googleOnlyOk -and $boardsOk
+    $prodOk = ($statusProdExit -eq 0) -and ($renderProdExit -eq 0) -and $structOk -and $deprecatedKeysAbsent -and $googleOnlyOk -and $dshDisabledOk -and $boardsOk
 
     $t9Ok = ($onlyBrainExit -eq 2) -and ($enableClaudeExit -eq 0) -and ($setPrimaryExit -eq 0) -and ($primaryObj.primary_brain -eq "claude_brain") -and ($disableGoogleExit -eq 0) -and ($lastBrainExit -eq 2) -and ($reEnableGoogleExit -eq 0) -and ($enableCodexExit -eq 0) -and ($statusExit9 -eq 0) -and $councilOk -and ($addHandExit -eq 0) -and ($checkHandExit -eq 0) -and ($removeHandExit -eq 0) -and ($addChannelExit -eq 0) -and ($disableChannelExit -eq 0) -and ($removeChannelExit -eq 0) -and $prodOk
-    Add-TestResult -Name "9. v0.4 Brains/Hands/Channels Pools" -Passed $t9Ok -Detail "only_brain=$onlyBrainExit, replace_brain=($enableClaudeExit,$setPrimaryExit,$disableGoogleExit,$lastBrainExit), council=$($statusObj.effective_brain_mode)/$(@($statusObj.active_brains).Count), hands=($addHandExit,$checkHandExit,$removeHandExit), channels=($addChannelExit,$disableChannelExit,$removeChannelExit), prod=$prodOk(webhook=$webhookOk,secret=$secretOk,allowed=$allowedOk,google_only=$googleOnlyOk,boards=$boardsOk)"
+    Add-TestResult -Name "9. v0.4 Brains/Hands/Channels Pools" -Passed $t9Ok -Detail "only_brain=$onlyBrainExit, replace_brain=($enableClaudeExit,$setPrimaryExit,$disableGoogleExit,$lastBrainExit), council=$($statusObj.effective_brain_mode)/$(@($statusObj.active_brains).Count), hands=($addHandExit,$checkHandExit,$removeHandExit), channels=($addChannelExit,$disableChannelExit,$removeChannelExit), prod=$prodOk(struct=$structOk,deprecated_absent=$deprecatedKeysAbsent,google_only=$googleOnlyOk,dsh_off=$dshDisabledOk,boards=$boardsOk)"
 } catch {
     Add-TestResult -Name "9. v0.4 Brains/Hands/Channels Pools" -Passed $false -Detail $_.Exception.Message
 } finally {
@@ -364,23 +433,32 @@ try {
     Add-TestResult -Name "10. paths_util.py Portable Paths & No Hardcoded User" -Passed $false -Detail $_.Exception.Message
 }
 
-# Test 11: company.py map + closed_loop_bus.py --self-test
+# Test 11: company.py map/--help + core script self-tests
 try {
-    $mapOut = @(& py $CompanyScript map --query feishu --json 2>&1)
+    $null = @(& py $CompanyScript --help 2>&1)
+    $helpExit = $LASTEXITCODE
+
+    $mapOut = @(& py $CompanyScript map --json 2>&1)
     $mapExit = $LASTEXITCODE
     $mapObj = ($mapOut -join "`n") | ConvertFrom-Json
     $mapNames = @($mapObj.modules | ForEach-Object { $_.name })
-    $mapOk = ($mapExit -eq 0) -and ($mapObj.matched -ge 2) -and ($mapNames -contains "feishu_notify.py") -and ($mapNames -contains "start_antigravity_task.ps1")
+    $hasCore = ($mapNames -contains "feishu_notify.py") -and ($mapNames -contains "hand_switch.py") -and ($mapNames -contains "task_ledger.py")
+    $deprecatedInMap = @($DeprecatedScripts | Where-Object { $mapNames -contains $_ })
+    $mapOk = ($helpExit -eq 0) -and ($mapExit -eq 0) -and $hasCore -and ($deprecatedInMap.Count -eq 0)
 
-    $busOut = @(& py $ClosedLoopBusScript --self-test 2>&1)
-    $busExit = $LASTEXITCODE
-    $busText = ($busOut -join "`n")
-    $busOk = ($busExit -eq 0) -and $busText.Contains("RESULT: PASS")
+    $auditOut = @(& py $SkillAuditScript --selftest 2>&1)
+    $auditExit = $LASTEXITCODE
+    $auditOk = ($auditExit -eq 0) -and (($auditOut -join "`n").Contains("PASS"))
 
-    $t11Ok = $mapOk -and $busOk
-    Add-TestResult -Name "11. company.py Map & closed_loop_bus.py Self-Test" -Passed $t11Ok -Detail "map_exit=$mapExit(matched=$($mapObj.matched)), bus_exit=$busExit"
+    $dsAgentOut = @(& py $DeepSeekAgentScript --selftest 2>&1)
+    $dsAgentExit = $LASTEXITCODE
+    $dsAgentText = ($dsAgentOut -join "`n")
+    $dsAgentOk = ($dsAgentExit -eq 0) -and ($dsAgentText.Contains("通过") -or $dsAgentText.Contains("PASS"))
+
+    $t11Ok = $mapOk -and $auditOk -and $dsAgentOk
+    Add-TestResult -Name "11. company.py Map & Core Self-Tests" -Passed $t11Ok -Detail "help=$helpExit, map=$mapExit(total=$($mapObj.total),deprecated=$($deprecatedInMap.Count)), skill_audit=$auditExit, ds_agent=$dsAgentExit"
 } catch {
-    Add-TestResult -Name "11. company.py Map & closed_loop_bus.py Self-Test" -Passed $false -Detail $_.Exception.Message
+    Add-TestResult -Name "11. company.py Map & Core Self-Tests" -Passed $false -Detail $_.Exception.Message
 }
 
 # Test 12: company_doctor.ps1 -Json exit 0 and zero real secret leakage
@@ -392,10 +470,16 @@ try {
 
     $locCfg12 = [System.IO.File]::ReadAllText($LocalConfigPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
     $leakDetected = $false
-    $webhookVal = [string]$locCfg12.feishu_webhook_url
-    $secretVal = [string]$locCfg12.feishu_secret
-    if ($webhookVal.Length -gt 16 -and $docText.Contains($webhookVal)) { $leakDetected = $true }
-    if ($secretVal.Length -gt 8 -and $docText.Contains($secretVal)) { $leakDetected = $true }
+    $secretChecks = @(
+        [string]$locCfg12.feishu_webhook_url,
+        [string]$locCfg12.feishu_secret,
+        $(if ($locCfg12.deepseek) { [string]$locCfg12.deepseek.api_key } else { "" }),
+        $(if ($locCfg12.gemini) { [string]$locCfg12.gemini.api_key } else { "" }),
+        $(if ($locCfg12.gemini_api) { [string]$locCfg12.gemini_api.api_key } else { "" })
+    )
+    foreach ($sv in $secretChecks) {
+        if ($sv.Length -gt 8 -and $docText.Contains($sv)) { $leakDetected = $true }
+    }
 
     $doctorCheckCount = @($docObj.checks).Count
     $t12Ok = ($docExit -eq 0) -and ($docObj.overall -eq "PASS") -and ($docObj.summary.fail -eq 0) -and ($doctorCheckCount -ge 5) -and (-not $leakDetected)
@@ -404,7 +488,7 @@ try {
     Add-TestResult -Name "12. company_doctor.ps1 -Json & No Secret Leak" -Passed $false -Detail $_.Exception.Message
 }
 
-# Test 13: Clean-Room Stranger Install (empty TEMP dir, no production pollution)
+# Test 13: Clean-Room Stranger Install (portable core scripts only, no production pollution)
 $strangerDir = $null
 $oldHomeEnv13 = $env:AGENT_COMPANY_HOME
 $oldVaultEnv13 = $env:PLUGIN_VAULT_HOME
@@ -416,9 +500,28 @@ try {
     New-Item -ItemType Directory -Path $strangerTool -Force | Out-Null
     New-Item -ItemType Directory -Path $strangerCfgDir -Force | Out-Null
 
-    # Only copy the portable toolkit + template into the blank stranger machine.
-    Get-ChildItem -LiteralPath $ToolDir -File | Where-Object { $_.Extension -in @(".py", ".ps1", ".vbs") } |
-        ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $strangerTool $_.Name) -Force }
+    # Copy only the portable core toolkit (excludes local machine helper scripts).
+    $portableCoreFiles = @(
+        "paths_util.py",
+        "init_company.py",
+        "hand_switch.py",
+        "task_ledger.py",
+        "company.py",
+        "feishu_notify.py",
+        "ollama_compress.py",
+        "github_scout.py",
+        "codify_to_vault.py",
+        "deepseek_worker.py",
+        "skill_audit_lite.py",
+        "company_doctor.ps1",
+        "run_hidden.vbs"
+    )
+    foreach ($pf in $portableCoreFiles) {
+        $srcPf = Join-Path $ToolDir $pf
+        if (Test-Path -LiteralPath $srcPf) {
+            Copy-Item -LiteralPath $srcPf -Destination (Join-Path $strangerTool $pf) -Force
+        }
+    }
     Copy-Item -LiteralPath $TemplateConfigPath -Destination (Join-Path $strangerCfgDir "company_config.template.json") -Force
 
     $env:AGENT_COMPANY_HOME = $strangerDir
@@ -454,15 +557,23 @@ try {
     $docObj13 = ($docOut13 -join "`n") | ConvertFrom-Json
     $doctorOk13 = ($docExit13 -eq 0) -and ($docObj13.overall -eq "PASS") -and ($docObj13.summary.fail -eq 0)
 
-    # Banned personal hardcodes must be absent (self-test assertions excluded).
+    # Scan portable core scripts + template for personal hardcodes and real secret patterns.
     $bannedTokens = @(("diz" + "ey"), ("un" + "314"), ("D:\" + "智能体公司"), ("D:\" + "反重力专用文件夹组"))
-    $scanFiles = @(Get-ChildItem -LiteralPath $strangerTool -File | Where-Object { ($_.Extension -eq ".py" -or $_.Extension -eq ".ps1") -and $_.Name -ne "run_self_test.ps1" })
+    $secretRegexes = @(
+        ("sk-" + "[A-Za-z0-9]{20,}"),
+        ("AIzaSy" + "[A-Za-z0-9_-]{20,}"),
+        ("ghp_" + "[A-Za-z0-9]{20,}")
+    )
+    $scanFiles = @(Get-ChildItem -LiteralPath $strangerTool -File | Where-Object { ($_.Extension -eq ".py" -or $_.Extension -eq ".ps1") })
     $scanFiles += @(Get-Item -LiteralPath (Join-Path $strangerCfgDir "company_config.template.json"))
     $badHits = @()
     foreach ($sf in $scanFiles) {
         $sfText = [System.IO.File]::ReadAllText($sf.FullName, [System.Text.Encoding]::UTF8)
         foreach ($tok in $bannedTokens) {
             if ($sfText.Contains($tok)) { $badHits += "$($sf.Name):$tok" }
+        }
+        foreach ($rx in $secretRegexes) {
+            if ($sfText -match $rx) { $badHits += "$($sf.Name):secret_pattern" }
         }
     }
     $hardcodeOk13 = ($badHits.Count -eq 0)
@@ -483,11 +594,13 @@ Write-Output ""
 Write-Output "=== Self-Test Summary ==="
 $Results | Format-Table -AutoSize
 
-$failed = @($Results | Where-Object { $_.Status -ne "PASS" })
+$failed = @($Results | Where-Object { $_.Status -eq "FAIL" })
+$skipped = @($Results | Where-Object { $_.Status -eq "SKIP" })
+$passed = @($Results | Where-Object { $_.Status -eq "PASS" })
 if ($failed.Count -gt 0) {
-    Write-Output "RESULT: FAILED ($($failed.Count) test(s) failed)"
+    Write-Output "RESULT: FAILED ($($failed.Count) test(s) failed, $($passed.Count) passed, $($skipped.Count) skipped)"
     exit 1
 }
 
-Write-Output "RESULT: ALL $($Results.Count) TESTS PASSED"
+Write-Output "RESULT: ALL $($Results.Count) TESTS OK (PASS=$($passed.Count) SKIP=$($skipped.Count) FAIL=0)"
 exit 0

@@ -103,13 +103,18 @@ if (-not $config) {
         $handClaudeAuto = $config.hands.claude_auto.enabled -eq $true
     }
 
+    $feishuEnabled = $false
+    if ($config.channels -and $config.channels.feishu) {
+        $feishuEnabled = $config.channels.feishu.enabled -eq $true
+    }
+
     $status1 = "PASS"
     if ($claudeAuto -or $handClaudeAuto) {
         $status1 = "FAIL"
-    } elseif (($webhookLen -lt 20) -or ($secretLen -lt 8) -or ($allowedCount -lt 1)) {
+    } elseif ($feishuEnabled -and (($webhookLen -lt 20) -or ($secretLen -lt 8) -or ($allowedCount -lt 1))) {
         $status1 = "WARN"
     }
-    $detail1 = "config=OK, webhook_len=$webhookLen, secret_len=$secretLen, allowed=$allowedCount, claude_auto=$($config.claude_auto_enabled), hands.claude_auto=$handClaudeAuto"
+    $detail1 = "config=OK, feishu_enabled=$feishuEnabled, webhook_len=$webhookLen, secret_len=$secretLen, allowed=$allowedCount, claude_auto=$($config.claude_auto_enabled), hands.claude_auto=$handClaudeAuto"
     Add-Check "1" "配置与安全基线" $status1 $detail1
 }
 
@@ -139,13 +144,14 @@ try {
     $ollamaOk = $false
 }
 $status2 = "PASS"
-if (-not ($clashProc -or $portOpen) -or (-not $agProc) -or (-not $ollamaOk)) { $status2 = "WARN" }
-$detail2 = "clash_proc=$clashProc, port_$clashPort=$portOpen, antigravity=$agProc, ollama=$ollamaOk(models=$ollamaModels)"
+if (-not ($clashProc -or $portOpen) -or (-not $agProc)) { $status2 = "WARN" }
+$ollamaState = if ($ollamaOk) { "True(models=$ollamaModels)" } else { "False(optional)" }
+$detail2 = "clash_proc=$clashProc, port_$clashPort=$portOpen, antigravity=$agProc, ollama=$ollamaState"
 Add-Check "2" "运行环境在线检查" $status2 $detail2
 
-# ---------- 3. 三池状态摘要 ----------
+# ---------- 3. 算力池与通道状态摘要 ----------
 if (-not $config) {
-    Add-Check "3" "三池状态摘要" "FAIL" "配置不可用"
+    Add-Check "3" "算力池与通道状态摘要" "FAIL" "配置不可用"
 } else {
     $brainMode = [string]$config.brain_mode
     $enabledBrains = @($config.brains.PSObject.Properties | Where-Object { $_.Value.enabled -eq $true })
@@ -165,19 +171,27 @@ if (-not $config) {
     $status3 = "PASS"
     if ($enabledBrains.Count -eq 0) { $status3 = "FAIL" }
     $detail3 = "brain_mode=$brainMode(effective=$effective), primary=$primaryBrain, brains=$($enabledBrains.Count), hands=$($enabledHands.Count), channels=$($enabledChannels.Count)"
-    Add-Check "3" "三池状态摘要" $status3 $detail3
+    Add-Check "3" "算力池与通道状态摘要" $status3 $detail3
 }
 
 # ---------- 4. 待接单队列检查 ----------
 $tickets = @(Get-ChildItem -Path $QueueDir -Filter "TASK-*.md" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime)
 $queueCount = $tickets.Count
-$status4 = "PASS"
-$detail4 = "积压=0"
-if ($queueCount -gt 0) {
-    $status4 = "WARN"
-    $detail4 = "积压=$queueCount, 最老=$($tickets[0].Name)"
+$feishuEnabled4 = $false
+if ($config -and $config.channels -and $config.channels.feishu) {
+    $feishuEnabled4 = $config.channels.feishu.enabled -eq $true
 }
-Add-Check "4" "待接单队列检查" $status4 $detail4
+if (-not $feishuEnabled4) {
+    Add-Check "4" "待接单队列检查" "SKIP" "飞书上行通道已停用，跳过队列积压告警（历史残留=$queueCount）"
+} else {
+    $status4 = "PASS"
+    $detail4 = "积压=0"
+    if ($queueCount -gt 0) {
+        $status4 = "WARN"
+        $detail4 = "积压=$queueCount, 最老=$($tickets[0].Name)"
+    }
+    Add-Check "4" "待接单队列检查" $status4 $detail4
+}
 
 # ---------- 5. Git 仓库与插件镜像一致性 ----------
 $srcSkillDir = ""
@@ -307,7 +321,7 @@ if ($Json) {
     $payload | ConvertTo-Json -Depth 6
 } else {
     Write-Output "=============================================="
-    Write-Output "  智能体公司一键体检 (company_doctor)"
+    Write-Output "  智能体公司环境健康检查 (company_doctor)"
     Write-Output "=============================================="
     foreach ($c in $Checks) {
         Write-Output ("[{0}] {1}. {2} - {3}" -f $c.status, $c.id, $c.name, $c.detail)

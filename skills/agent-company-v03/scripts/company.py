@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Unified Zero-Black-Box Entry CLI for Agent Company OS (v0.5.0).
+"""Unified Entry CLI for Agent Company OS (v0.5.0).
 
 Pure Python standard library only.
 Provides:
   1. `py company.py map [--query <keyword>] [--json]`
-     Searchable, transparent catalog of every module in agent-company-os
+     Searchable catalog of active modules in agent-company-os
      (name, command, purpose, inputs, outputs/state files, log path, cost tier).
   2. Clean pass-through subcommands forwarding directly to the core scripts:
-     init, switch, ledger, dispatch, sweep, bus, feishu, notify,
-     deepseek, ollama, scout, codify, doctor, self-test.
+     init, switch, ledger, feishu, notify,
+     deepseek, ollama, scout, codify, sync-github, doctor, self-test.
 """
 
 from __future__ import annotations
@@ -27,8 +27,8 @@ TOOL_DIR = Path(__file__).resolve().parent
 MODULE_MAP: list[dict[str, str]] = [
     {
         "name": "company.py",
-        "command": "py company.py <map|init|switch|ledger|dispatch|sweep|bus|feishu|notify|deepseek|ollama|scout|codify|doctor|self-test>",
-        "purpose": "统一零黑盒总入口与全局模块检索地图（支持 --query 关键词检索和子命令直通）",
+        "command": "py company.py <map|init|switch|ledger|feishu|notify|deepseek|ollama|scout|codify|sync-github|doctor|self-test>",
+        "purpose": "统一入口与全局模块检索目录（支持 --query 关键词检索和子命令透传）",
         "inputs": "CLI 参数、各核心脚本目录",
         "outputs": "stdout 检索表 / JSON，或透传子命令退出码",
         "log_path": "stdout / stderr",
@@ -38,12 +38,12 @@ MODULE_MAP: list[dict[str, str]] = [
     {
         "name": "init_company.py",
         "command": "py company.py init [--home PATH] [--brain ID] [--vault PATH] [--force]",
-        "purpose": "一键初始化公司目录骨架、探测本机软件路径、生成脱敏本地配置、选定主脑并渲染三张看板",
+        "purpose": "一键初始化目录骨架、探测本机软件路径、生成脱敏本地配置、选定主控模型并渲染状态看板",
         "inputs": "08_机房/配置/company_config.template.json、环境变量、本机软件路径",
-        "outputs": "08_机房/配置/company_config.local.json、_同步/tasks_v03.json、三张状态看板",
+        "outputs": "08_机房/配置/company_config.local.json、_同步/tasks_v03.json、状态看板",
         "log_path": "stdout / stderr",
         "cost_tier": "Tier-0 (0 token)",
-        "keywords": "init setup bootstrap skeleton 初始化 建库 主脑",
+        "keywords": "init setup bootstrap skeleton 初始化 建库 主控模型",
     },
     {
         "name": "paths_util.py",
@@ -58,32 +58,22 @@ MODULE_MAP: list[dict[str, str]] = [
     {
         "name": "hand_switch.py",
         "command": "py company.py switch <status|enable|disable|toggle|check|dispatch|set-primary|set-mode|add|remove>",
-        "purpose": "brains/hands/channels 三池硬开关管理、主脑先开后关替换（min_active_brains>=1）、派单门禁与双看板渲染",
+        "purpose": "brains/hands/channels 开关管理、主控模型先开后关替换（min_active_brains>=1）、派单门禁与看板渲染",
         "inputs": "08_机房/配置/company_config.local.json、--pool、成员 ID",
         "outputs": "原子写入 company_config.local.json、02_主脑/当前大脑与渠道状态看板.md、03_手/当前手开关状态看板.md",
-        "log_path": "stdout / stderr（禁用手返回 exit 3，违反主脑铁律返回 exit 2）",
+        "log_path": "stdout / stderr（禁用执行器返回 exit 3，违反至少保留一个主控模型约束返回 exit 2）",
         "cost_tier": "Tier-0 (0 token)",
-        "keywords": "switch brains hands channels gate primary mode 开关 三池 主脑 执行手 渠道",
+        "keywords": "switch brains hands channels gate primary mode 开关 主控模型 执行器 渠道",
     },
     {
         "name": "task_ledger.py",
         "command": "py company.py ledger <create|update|list|show|digest|delete|render>",
-        "purpose": "唯一事实源任务账本（校验执行手开关，写入工单生命周期并自动重绘任务总看板）",
+        "purpose": "唯一事实源任务账本（校验执行器开关，写入任务生命周期并自动重绘任务总看板）",
         "inputs": "_同步/tasks_v03.json、company_config.local.json、任务参数",
         "outputs": "_同步/tasks_v03.json、04_工作面/v0.3_任务总看板.md",
         "log_path": "stdout / stderr + _同步/tasks_v03.json history[]",
         "cost_tier": "Tier-0 (0 token)",
         "keywords": "ledger task board checklist history 账本 工单 看板",
-    },
-    {
-        "name": "closed_loop_bus.py",
-        "command": "py company.py <dispatch|sweep|bus install-task|bus status|bus --self-test>",
-        "purpose": "确定性闭环总线：派单门禁+强制accepted卡、交换区回执幂等扫描转review+推delivered卡、20m SLA超时告警、计划任务自管理",
-        "inputs": "_同步/tasks_v03.json、_同步/bus_seen.json、_交换区/*回执*.md / TASK-*.md、--pkg",
-        "outputs": "_同步/bus_seen.json、_交换区/Antigravity-待验收/REVIEW-*.md、Windows 计划任务 AgentCompany_ClosedLoopBus_v04",
-        "log_path": "stdout / stderr (--json) + tasks_v03.json history[]",
-        "cost_tier": "Tier-0 (0 token)",
-        "keywords": "bus dispatch sweep ack receipt sla cron install-task status 闭环 总线 派单 回执 巡检 计划任务",
     },
     {
         "name": "feishu_notify.py",
@@ -98,12 +88,32 @@ MODULE_MAP: list[dict[str, str]] = [
     {
         "name": "deepseek_worker.py",
         "command": "py company.py deepseek --prompt '...' [--task-file PATH] [--context-files ...] [--dry-run] [--json]",
-        "purpose": "DeepSeek 官方 API 直连执行手（受 hands.deepseek_api.enabled 门禁约束，自动密钥脱敏，支持 --dry-run）",
+        "purpose": "DeepSeek 官方 API 直连执行器（受 hands.deepseek_api.enabled 门禁约束，自动密钥脱敏，支持 --dry-run）",
         "inputs": "DEEPSEEK_API_KEY 或 company_config.local.json deepseek.*、prompt/任务/上下文文件",
         "outputs": "stdout 文本/JSON 或 --out 指定文件",
         "log_path": "stdout / stderr（redact_secrets 脱敏）",
         "cost_tier": "Tier-2 (DeepSeek API)",
-        "keywords": "deepseek api worker llm chat reasoner 执行手 问答",
+        "keywords": "deepseek api worker llm chat reasoner 执行器 问答",
+    },
+    {
+        "name": "deepseek_agent_worker.py",
+        "command": "py deepseek_agent_worker.py [--selftest | --task-text ...]",
+        "purpose": "DeepSeek 官方 API 工具调用代理执行器（含危险命令拦截与密钥脱敏）",
+        "inputs": "DEEPSEEK_API_KEY 或 company_config.local.json deepseek.*、任务描述",
+        "outputs": "stdout / JSON 结果或自测汇总",
+        "log_path": "stdout / stderr（脱敏）",
+        "cost_tier": "Tier-2 (DeepSeek API)",
+        "keywords": "deepseek agent worker tool selftest 代理 工具 自测",
+    },
+    {
+        "name": "skill_audit_lite.py",
+        "command": "py skill_audit_lite.py [--selftest | <path>]",
+        "purpose": "技能与脚本静态安全预检工具（检测敏感硬编码与高危命令模式）",
+        "inputs": "目标目录或脚本路径",
+        "outputs": "stdout 检查报告与退出码",
+        "log_path": "stdout / stderr",
+        "cost_tier": "Tier-0 (0 token)",
+        "keywords": "skill audit security static selftest 安全 预检 审计",
     },
     {
         "name": "ollama_compress.py",
@@ -138,9 +148,9 @@ MODULE_MAP: list[dict[str, str]] = [
     {
         "name": "company_doctor.ps1",
         "command": "py company.py doctor [-Full] [-FixMirror] [-Json]",
-        "purpose": "6 项环境健康体检（配置安全基线、Clash/Antigravity/Ollama 在线状态、三池摘要、待接单队列、Git 与镜像哈希一致性、可选全量自检）",
-        "inputs": "company_config.local.json、本地进程/端口、_交换区/Antigravity-待接单、镜像目录",
-        "outputs": "stdout 体检简报或 JSON（不回显密钥明文）",
+        "purpose": "6 项环境健康检查（配置安全基线、运行环境在线状态、算力与通道摘要、队列状态、Git 与镜像哈希一致性、可选全量自检）",
+        "inputs": "company_config.local.json、本地进程/端口、镜像目录",
+        "outputs": "stdout 检查摘要或 JSON（不回显密钥明文）",
         "log_path": "stdout / stderr",
         "cost_tier": "Tier-0 (0 token)",
         "keywords": "doctor health check mirror clash ollama 体检 检测 诊断",
@@ -148,22 +158,12 @@ MODULE_MAP: list[dict[str, str]] = [
     {
         "name": "run_self_test.ps1",
         "command": "py company.py self-test [--full]",
-        "purpose": "默认运行 py_compile + closed_loop_bus --self-test；传 --full 运行 13 项隔离自检（含洁净室安装测试）",
-        "inputs": "company_config.template.json、company_config.local.json、全量核心脚本",
-        "outputs": "stdout PASS/FAIL 汇总（所有写操作均在临时目录隔离执行）",
+        "purpose": "默认运行 py_compile 与核心脚本自检（skill_audit_lite.py / deepseek_agent_worker.py）；传 --full 运行完整隔离自检套件（run_self_test.ps1）",
+        "inputs": "company_config.template.json、company_config.local.json、核心脚本",
+        "outputs": "stdout PASS/SKIP/FAIL 汇总（写操作在临时目录隔离执行或自动恢复原状）",
         "log_path": "stdout / stderr",
         "cost_tier": "Tier-0 (0 token)",
         "keywords": "self-test test verify compile clean-room 自检 测试 校验",
-    },
-    {
-        "name": "start_antigravity_task.ps1",
-        "command": "powershell -NoProfile -ExecutionPolicy Bypass -File start_antigravity_task.ps1 -TaskText '...' [-Risk L1|L2|L3] [-SenderId ID] [-DryRun]",
-        "purpose": "飞书上行任务接单器：白名单校验 -> 探活 Clash/Antigravity -> 登记账本 -> 直连 API 或写入待接单队列 -> 推 accepted 卡片",
-        "inputs": "company_config.local.json、TaskText、Risk、SenderId、Checklist",
-        "outputs": "_同步/tasks_v03.json、_交换区/Antigravity-待接单/TASK-*.md、飞书 accepted 卡片",
-        "log_path": "stdout / stderr",
-        "cost_tier": "Tier-0 (0 token)",
-        "keywords": "feishu intake antigravity task queue dispatch 接单 上行 待接单",
     },
     {
         "name": "run_hidden.vbs",
@@ -208,12 +208,12 @@ MODULE_MAP: list[dict[str, str]] = [
     {
         "name": "feishu-task-dispatch (skill)",
         "command": "skills/feishu-task-dispatch/SKILL.md",
-        "purpose": "飞书指挥群三路由技能规范（任务派单、口语化三池开关切换、一键环境体检）",
-        "inputs": "飞书指挥群白名单消息",
-        "outputs": "调用 start_antigravity_task.ps1 / hand_switch.py / company_doctor.ps1",
+        "purpose": "飞书配置与状态检查技能规范（双向桥接已停用，保留开关切换与环境检查规范）",
+        "inputs": "飞书通知配置",
+        "outputs": "调用 hand_switch.py / company_doctor.ps1（上行接单脚本已移除）",
         "log_path": "技能模板（无状态）",
         "cost_tier": "Tier-0 (0 token)",
-        "keywords": "feishu dispatch skill routing alias 飞书 路由 口语化",
+        "keywords": "feishu skill routing alias 飞书 开关 体检",
     },
 ]
 
@@ -221,9 +221,6 @@ PASSTHROUGH_PY: dict[str, tuple[str, list[str]]] = {
     "init": ("init_company.py", []),
     "switch": ("hand_switch.py", []),
     "ledger": ("task_ledger.py", []),
-    "dispatch": ("closed_loop_bus.py", ["dispatch"]),
-    "sweep": ("closed_loop_bus.py", ["sweep"]),
-    "bus": ("closed_loop_bus.py", []),
     "notify": ("feishu_notify.py", []),
     "deepseek": ("deepseek_worker.py", []),
     "ollama": ("ollama_compress.py", []),
@@ -330,17 +327,23 @@ def cmd_self_test(rest: list[str]) -> int:
         script = TOOL_DIR / "run_self_test.ps1"
         return run_subprocess([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)])
 
-    bus_script = TOOL_DIR / "closed_loop_bus.py"
-    return run_subprocess([sys.executable, "-B", str(bus_script), "--self-test"])
+    rc = 0
+    for script_name in ("skill_audit_lite.py", "deepseek_agent_worker.py"):
+        target = TOOL_DIR / script_name
+        if target.exists():
+            step_rc = run_subprocess([sys.executable, "-B", str(target), "--selftest"])
+            if step_rc != 0:
+                rc = step_rc
+    return rc
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="company.py",
-        description="Agent Company OS v0.5.0 — Unified Zero-Black-Box CLI",
+        description="Agent Company OS v0.5.0 — Unified Entry CLI",
         epilog=(
             "Pass-through subcommands:\n"
-            "  init | switch | ledger | dispatch | sweep | bus | feishu |\n"
+            "  init | switch | ledger | feishu |\n"
             "  notify | deepseek | ollama | scout | codify | sync-github | doctor | self-test\n"
             "Example: py company.py map --query feishu"
         ),
