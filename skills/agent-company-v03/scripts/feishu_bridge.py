@@ -1103,10 +1103,30 @@ def _infer_task_risk(task_body: str) -> str:
     return explicit or "L1"
 
 
+_READONLY_DENY_RE = re.compile(
+    r"(?:修改|改动|改一下|编辑|写入|写进|记录进|创建|新建|删除|移除|清空|清理|运行|执行脚本|执行命令|跑一下|跑脚本|安装|卸载|提交|推送|commit|push|重启|关闭|开启|切换|修复|修一下|推进|继续推|证明|写代码|生成|打包|发送|发给|配置|同步|更新|整理|重构|下载|克隆|帮我改|帮我写|帮我推|改代码|写文件|删掉|建目录|建文件夹)",
+    re.I,
+)
+_READONLY_ALLOW_RE = re.compile(
+    r"(?:查看|看看|查一下|查查|读一下|读取|进度|进展|状态|记录|报告|日志|结果|摘要|汇总|目录|文件|推到哪|做到哪|进行到哪|怎么样了|现状)",
+    re.I,
+)
+
+
+def _is_readonly_query(text: str) -> bool:
+    """严格保守的只读查询判定：命中任何写/执行/变更关键词一律返回 False。"""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return False
+    if _READONLY_DENY_RE.search(cleaned):
+        return False
+    return bool(_READONLY_ALLOW_RE.search(cleaned))
+
+
 def _resolve_task_backend(cfg: dict[str, Any] | None = None) -> str:
     config = cfg if isinstance(cfg, dict) else {}
-    raw = str(config.get("feishu_task_backend") or "relay").strip().lower()
-    return raw if raw in ("relay", "deepseek", "antigravity_sdk") else "relay"
+    raw = str(config.get("feishu_task_backend") or "relay_readonly").strip().lower()
+    return raw if raw in ("relay_readonly", "relay", "deepseek", "antigravity_sdk") else "relay_readonly"
 
 
 def _resolve_chat_backend(cfg: dict[str, Any] | None = None) -> str:
@@ -1116,6 +1136,8 @@ def _resolve_chat_backend(cfg: dict[str, Any] | None = None) -> str:
 
 
 def _backend_display_name(backend: str) -> str:
+    if backend == "relay_readonly":
+        return "只读查询/纯传话"
     if backend == "relay":
         return "纯传话派单（桌面AI接管）"
     return "DeepSeek Agent" if backend == "deepseek" else "Antigravity SDK"
@@ -1142,7 +1164,7 @@ def _sdk_worker_available(cfg: dict[str, Any] | None = None) -> bool:
     backend = _resolve_task_backend(config)
     if backend == "relay":
         return False
-    if backend == "deepseek":
+    if backend in ("deepseek", "relay_readonly"):
         return (TOOL_DIR / "deepseek_agent_worker.py").is_file() and bool(_resolve_deepseek_api_key(config))
     return (TOOL_DIR / "antigravity_sdk_worker.py").is_file()
 
@@ -1177,7 +1199,7 @@ def _create_sdk_ledger_task(
     config = cfg if cfg is not None else load_config()
     backend = _resolve_task_backend(config)
     backend_name = _backend_display_name(backend)
-    owner = "DeepSeekAgent" if backend == "deepseek" else "Gemini4Neon"
+    owner = "DeepSeekAgent" if backend in ("deepseek", "relay_readonly") else "Gemini4Neon"
     ledger_script = TOOL_DIR / "task_ledger.py"
     compact_title = re.sub(r"\s+", " ", task_body).strip()[:80] or "飞书 SDK 任务"
     args = [
@@ -1245,11 +1267,18 @@ def _execute_antigravity_sdk_worker(
     task_body: str,
     checklist: str,
     cfg: dict[str, Any],
+    read_only: bool = False,
 ) -> tuple[bool, str, str]:
     backend = _resolve_task_backend(cfg)
     backend_name = _backend_display_name(backend)
-    worker_name = "deepseek_agent_worker.py" if backend == "deepseek" else "antigravity_sdk_worker.py"
+    force_read_only = backend == "relay_readonly"
+    effective_read_only = bool(read_only or force_read_only)
+    if backend in ("deepseek", "relay_readonly"):
+        worker_name = "deepseek_agent_worker.py"
+    else:
+        worker_name = "antigravity_sdk_worker.py"
     worker = TOOL_DIR / worker_name
+    timeout_sec = min(SDK_WORKER_TIMEOUT_SEC, 120) if force_read_only else SDK_WORKER_TIMEOUT_SEC
     recent_ctx = _read_recent_chat_turns(STATE_DIR / "chat_inbox.jsonl", limit=6)
     prompt_lines = [
         f"任务号：{task_id or 'feishu-sdk'}",
@@ -1263,18 +1292,19 @@ def _execute_antigravity_sdk_worker(
         prompt_lines.append(recent_ctx)
     worker_prompt = "\n".join(prompt_lines)
 
-    code, out, err = run_cmd(
-        [
-            resolve_py(),
-            str(worker),
-            "--prompt",
-            worker_prompt,
-            "--timeout",
-            str(SDK_WORKER_TIMEOUT_SEC),
-            "--json",
-        ],
-        timeout=SDK_WORKER_TIMEOUT_SEC + 20,
-    )
+    cmd = [
+        resolve_py(),
+        str(worker),
+        "--prompt",
+        worker_prompt,
+        "--timeout",
+        str(timeout_sec),
+        "--json",
+    ]
+    if effective_read_only and worker_name == "deepseek_agent_worker.py":
+        cmd.append("--read-only")
+
+    code, out, err = run_cmd(cmd, timeout=timeout_sec + 20)
     payload: dict[str, Any] = {}
     try:
         parsed = json.loads(out) if out.strip() else {}
@@ -1286,10 +1316,10 @@ def _execute_antigravity_sdk_worker(
     if code == 0 and payload.get("ok") and str(payload.get("content") or "").strip():
         content = _redact_dual_secrets(str(payload.get("content") or "").strip(), cfg)
         elapsed_ms = payload.get("elapsed_ms", 0)
-        return True, content, f"backend={backend_name}, elapsed_ms={elapsed_ms}"
+        return True, content, f"backend={backend_name}, read_only={effective_read_only}, elapsed_ms={elapsed_ms}"
 
     err_msg = str(payload.get("error") or (err or out).strip() or f"exit={code}")
-    return False, _redact_dual_secrets(err_msg, cfg), f"backend={backend_name}, exit={code}"
+    return False, _redact_dual_secrets(err_msg, cfg), f"backend={backend_name}, read_only={effective_read_only}, exit={code}"
 
 
 def _run_sdk_task_background(
@@ -1302,26 +1332,40 @@ def _run_sdk_task_background(
     message_id: str,
     dry_run: bool,
     cfg: dict[str, Any],
+    read_only: bool = False,
 ) -> None:
-    backend_name = _backend_display_name(_resolve_task_backend(cfg))
+    backend = _resolve_task_backend(cfg)
+    backend_name = _backend_display_name(backend)
+    effective_read_only = bool(read_only or backend == "relay_readonly")
     try:
-        ok, content, meta = _execute_antigravity_sdk_worker(task_id, task_body, checklist, cfg)
+        ok, content, meta = _execute_antigravity_sdk_worker(
+            task_id, task_body, checklist, cfg, read_only=effective_read_only
+        )
         if ok:
             status = "delivered"
             note_summary = re.sub(r"\s+", " ", content).strip()[:160]
             ledger_note = f"{backend_name} 执行完成（{meta}）：{note_summary}"
-            final_reply = f"任务完成回执（{task_id or 'SDK'}）\n{content}"
+            if effective_read_only:
+                final_reply = f"【只读查询回执（未修改本机文件）· {task_id or 'SDK'}】\n{content}"
+            else:
+                final_reply = f"任务完成回执（{task_id or 'SDK'}）\n{content}"
         else:
             status = "blocked"
             note_summary = re.sub(r"\s+", " ", content).strip()[:160]
             ledger_note = f"{backend_name} 执行受阻（{meta}）：{note_summary}"
-            final_reply = f"任务执行受阻（{task_id or 'SDK'}）\n原因：{content}"
+            if effective_read_only:
+                final_reply = f"【只读查询受阻（未修改本机文件）· {task_id or 'SDK'}】\n原因：{content}"
+            else:
+                final_reply = f"任务执行受阻（{task_id or 'SDK'}）\n原因：{content}"
     except Exception as exc:  # noqa: BLE001
         ok = False
         status = "blocked"
         safe_exc = _redact_dual_secrets(str(exc), cfg)
         ledger_note = f"{backend_name} 后台线程异常：{safe_exc[:160]}"
-        final_reply = f"任务执行受阻（{task_id or 'SDK'}）\n原因：后台执行异常：{safe_exc}"
+        if effective_read_only:
+            final_reply = f"【只读查询受阻（未修改本机文件）· {task_id or 'SDK'}】\n原因：后台执行异常：{safe_exc}"
+        else:
+            final_reply = f"任务执行受阻（{task_id or 'SDK'}）\n原因：后台执行异常：{safe_exc}"
         log(f"[ERROR] {backend_name} 后台任务异常 task={task_id} err={safe_exc}")
 
     final_reply = truncate(_redact_dual_secrets(final_reply, cfg))
@@ -1377,15 +1421,30 @@ def handle_task(
     risk = _infer_task_risk(task_body)
     checklist = _extract(r"检查项\s*[:：]\s*(.+)", task_body)
 
-    if hand == "antigravity_brain" and risk == "L1" and _sdk_worker_available(config):
-        backend_name = _backend_display_name(_resolve_task_backend(config))
+    backend = _resolve_task_backend(config)
+    is_ro_mode = backend == "relay_readonly"
+    if (
+        hand == "antigravity_brain"
+        and risk == "L1"
+        and _sdk_worker_available(config)
+        and (not is_ro_mode or _is_readonly_query(task_body))
+    ):
+        backend_name = _backend_display_name(backend)
         if dry_run:
+            if is_ro_mode:
+                return truncate(
+                    f"[DRY-RUN] 只读查询将启动 {backend_name}（deepseek_agent_worker.py --read-only）"
+                    "安全检索本机进度（不修改任何文件）：\n"
+                    f"目标手：{hand}\n风险：{risk}\n任务：{task_body}"
+                )
             return truncate(
                 f"[DRY-RUN] L1 任务将直接启动 {backend_name} 执行：\n"
                 f"目标手：{hand}\n风险：{risk}\n任务：{task_body}"
             )
         task_id = _create_sdk_ledger_task(task_body, risk, checklist, sender, cfg=config)
-        ok, content, meta = _execute_antigravity_sdk_worker(task_id, task_body, checklist, config)
+        ok, content, meta = _execute_antigravity_sdk_worker(
+            task_id, task_body, checklist, config, read_only=is_ro_mode
+        )
         status = "delivered" if ok else "blocked"
         note_summary = re.sub(r"\s+", " ", content).strip()[:160]
         _update_sdk_ledger_task(
@@ -1401,6 +1460,10 @@ def handle_task(
             tags=["飞书SDK执行", status],
             importance=0.8,
         )
+        if is_ro_mode:
+            if ok:
+                return truncate(f"【只读查询回执（未修改本机文件）· {task_id or 'SDK'}】\n{content}")
+            return truncate(f"【只读查询受阻（未修改本机文件）· {task_id or 'SDK'}】\n原因：{content}")
         prefix = f"任务完成回执（{task_id or 'SDK'}）" if ok else f"任务执行受阻（{task_id or 'SDK'}）\n原因："
         return truncate(f"{prefix}\n{content}" if ok else f"{prefix}{content}")
 
@@ -2154,16 +2217,30 @@ def process_event(event: dict[str, Any], cfg: dict[str, Any], *, dry_run: bool, 
         risk = _infer_task_risk(task_body)
         checklist = _extract(r"检查项\s*[:：]\s*(.+)", task_body)
 
-        if effective_hand == "antigravity_brain" and risk == "L1" and _sdk_worker_available(cfg) and not dry_run:
-            backend_name = _backend_display_name(_resolve_task_backend(cfg))
+        backend = _resolve_task_backend(cfg)
+        is_ro_mode = backend == "relay_readonly"
+        if (
+            effective_hand == "antigravity_brain"
+            and risk == "L1"
+            and _sdk_worker_available(cfg)
+            and not dry_run
+            and (not is_ro_mode or _is_readonly_query(task_body))
+        ):
+            backend_name = _backend_display_name(backend)
             task_id = _create_sdk_ledger_task(task_body, risk, checklist, sender, cfg=cfg)
-            ack_text = (
-                f"已接单并启动 {backend_name} 执行（任务号：{task_id or 'SDK'}）\n"
-                f"目标：{_short_title(task_body, max_len=36)}"
-            )
+            if is_ro_mode:
+                ack_text = (
+                    f"已收到只读查询（任务号：{task_id or 'SDK'}），"
+                    "正在安全只读检索本机进度（不修改任何文件），稍后发回结果…"
+                )
+            else:
+                ack_text = (
+                    f"已接单并启动 {backend_name} 执行（任务号：{task_id or 'SDK'}）\n"
+                    f"目标：{_short_title(task_body, max_len=36)}"
+                )
             ack_idem = f"{message_id}-ack" if message_id else ""
             ack_ok, _ = feishu_send(chat_id, ack_text, dry_run=dry_run, idem=ack_idem)
-            log(f"[ACK-SDK] backend={backend_name} chat={chat_id[:10]}… task={task_id} ok={ack_ok}")
+            log(f"[ACK-SDK] backend={backend_name} chat={chat_id[:10]}… task={task_id} read_only={is_ro_mode} ok={ack_ok}")
             worker_thread = threading.Thread(
                 target=_run_sdk_task_background,
                 kwargs={
@@ -2175,6 +2252,7 @@ def process_event(event: dict[str, Any], cfg: dict[str, Any], *, dry_run: bool, 
                     "message_id": message_id,
                     "dry_run": dry_run,
                     "cfg": cfg,
+                    "read_only": is_ro_mode,
                 },
                 daemon=True,
             )
