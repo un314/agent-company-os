@@ -166,6 +166,24 @@ The user sets task objectives and reviews final outputs, NOT acting as a relay o
    - **临时草稿、测试脚本与巡检日志**：按 Rule 11 统一写入 **`D:\智能体公司\09_杂物\工作记录_可随时清理\`**。
 3. **唯一终版交付（严禁同一项目留多份散装版本）**：更新论文、投稿包、代码压缩包或交付文档时，**直接覆盖唯一终版位置并清理旧版/跨目录副本**，严禁同时保留多个 `v1/v2`、多个期刊旧包或桌面重复副本干扰用户辨识终版文件。
 
+## Rule 15 — 每一步前置自动调度与智能体公司协同判断（强制执行）
+1. **每步前置强制评估**：在执行任何非单一简单问答的工作步骤之前，主控调度器必须先自动判断：“当前子步骤是否应当交由智能体公司体系（本地确定性脚本、本地 Ollama、DeepSeek API、轻量模型子代理、已有项目库/技能库，或交换区外部执行器）完成？”严禁跳过该判断而由主控调度器默认独自包办全部搜索、计算、编码、文档生成或独立证明探索。
+2. **默认自动路由决策标准**（基于本机 `D:\智能体公司\08_机房\工具\v0.3\` 与 `D:\github专用仓库\agent-projects-library\catalog\manifest.json` 已就位资产）：
+   - **确定性检查、数值计算、边界验证、文件统计、安全审计**：优先调用本地确定性脚本（`company_doctor.ps1`、`task_ledger.py`、`github_scout.py`、`trae_community_scout.py`、`skill_audit_lite.py` 或单次 Python 验证脚本）。
+   - **长日志压缩、文本预过滤与基础摘要**：优先调用本地 Ollama（`ollama_compress.py`，不消耗云端配额）。
+   - **批量推演、独立分支探索、常规编码、多文件检索与并行核验**：优先调用 DeepSeek API（`deepseek_worker.py` / `deepseek_agent_worker.py`）或通过 `invoke_subagent` 显式指定 `Model: "Gemini Helium (High)"` / `"Gemini Helium (Medium)"` / `"flash"` 并行分派。
+   - **领域专用任务（默认检索并直接调用已就位技能与工具，禁止重复从零编写）**：
+     - 3D 建模与实景重建：`sculta`、`blender-anything`；
+     - Office 文档处理（`.docx`/`.xlsx`/`.pptx`）：`OfficeCLI`；
+     - 工程架构图与科研论文图表质检：`diagram-design`、`catalog/distilled/paperdraw-qa`（`figcheck.py`、`stray_numbers.py`）；
+     - 音视频剪辑、拉片与响度处理：`ffmpeg-skill`、`video-recap`、`video-reference`、`catalog/distilled/cinetic-media-scripts`；
+     - 公众号图文排版质检与数据分析：`gzh-article-pipeline`、`wechat-content-analysis`；
+     - 实时资讯与开源社区检索：`newshub`、`github_scout.py`、`trae_community_scout.py`；
+     - 第三方技能与规则文件防注入预检：`skill_audit_lite.py`。
+   - **独立重型模块或长耗时异步任务**：登记至 `tasks_v03.json` 并通过 `D:\智能体公司\_交换区\` 分派至对应执行器（DSH / TRAE / WorkBuddy 等），主控调度器仅负责任务拆解、接口约束、实证复核与最终验收。
+3. **调度判断显性化**：除极简单步确认或必须由主控调度器完成的顶层架构决策与最终验收外，执行前应在思考过程中简明写明本步的分派对象或自执行依据，确保智能体公司协同机制在所有当前及后续新建会话中默认生效。
+
+
 
 
 
