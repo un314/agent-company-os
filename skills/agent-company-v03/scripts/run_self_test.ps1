@@ -370,7 +370,7 @@ try {
     $mapExit = $LASTEXITCODE
     $mapObj = ($mapOut -join "`n") | ConvertFrom-Json
     $mapNames = @($mapObj.modules | ForEach-Object { $_.name })
-    $mapOk = ($mapExit -eq 0) -and ($mapObj.matched -ge 2) -and ($mapNames -contains "feishu_bridge.py") -and ($mapNames -contains "feishu_notify.py")
+    $mapOk = ($mapExit -eq 0) -and ($mapObj.matched -ge 2) -and ($mapNames -contains "feishu_notify.py") -and ($mapNames -contains "start_antigravity_task.ps1")
 
     $busOut = @(& py $ClosedLoopBusScript --self-test 2>&1)
     $busExit = $LASTEXITCODE

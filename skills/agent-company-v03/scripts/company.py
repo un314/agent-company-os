@@ -86,16 +86,6 @@ MODULE_MAP: list[dict[str, str]] = [
         "keywords": "bus dispatch sweep ack receipt sla cron install-task status 闭环 总线 派单 回执 巡检 计划任务",
     },
     {
-        "name": "feishu_bridge.py",
-        "command": "py company.py feishu <start|stop|restart|status|run|self-test|--simulate TEXT>",
-        "purpose": "手机飞书长连接双向遥控桥（lark-cli WebSocket）：强白名单门禁、即时ACK、四路由分流（ping/任务/量化/体检/问答）与自管理启停",
-        "inputs": "company_config.local.json (allowed_feishu_open_ids)、lark-cli im.message.receive_v1",
-        "outputs": "飞书会话回复、_同步/feishu_bridge.pid、_同步/feishu_bridge_seen.json、_同步/feishu_bridge_heartbeat.json",
-        "log_path": "08_机房/日志/feishu_bridge.log（自动脱敏）",
-        "cost_tier": "Tier-0 路由 + Tier-1/2 问答兜底",
-        "keywords": "feishu bridge websocket start stop restart status heartbeat lark 飞书 双向桥 长连接",
-    },
-    {
         "name": "feishu_notify.py",
         "command": "py company.py notify --event <accepted|approval|delivered|digest> --task-id ID --title TITLE ...",
         "purpose": "飞书群自定义机器人交互式卡片推送器（HMAC-SHA256 加签、L3 红色审批模板、--dry-run 离线验签）",
@@ -234,7 +224,6 @@ PASSTHROUGH_PY: dict[str, tuple[str, list[str]]] = {
     "dispatch": ("closed_loop_bus.py", ["dispatch"]),
     "sweep": ("closed_loop_bus.py", ["sweep"]),
     "bus": ("closed_loop_bus.py", []),
-    "feishu": ("feishu_bridge.py", []),
     "notify": ("feishu_notify.py", []),
     "deepseek": ("deepseek_worker.py", []),
     "ollama": ("ollama_compress.py", []),
@@ -373,6 +362,9 @@ def main() -> int:
             script_name, prefix_args = PASSTHROUGH_PY[cmd_name]
             target = TOOL_DIR / script_name
             return run_subprocess([sys.executable, "-B", str(target), *prefix_args, *rest])
+        if cmd_name == "feishu":
+            print("飞书双向桥接后台已移除，请使用 Antigravity Mobile / Remote Control")
+            return 0
         if cmd_name == "doctor":
             return cmd_doctor(rest)
         if cmd_name == "self-test":
