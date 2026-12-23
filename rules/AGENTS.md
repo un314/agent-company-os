@@ -36,8 +36,12 @@ description: "Global engineering discipline: strict scientific/academic language
 2. **实用优先与协议合规**：评估开源项目不唯 Star 论，以代码完整性与实际效用为准；吸纳前必须用 `gh repo view` 核验开源协议，保留 `LICENSE` 与 `ATTRIBUTIONS.md` 出处声明，并用 `skill_audit_lite.py` 做静态安全预检；严禁引入强依赖缺失环境或营销薄壳项目。
 3. **零密钥红线**：严禁在任何代码、技能包、汇报或 Git 提交中混入 `*.local.json`、`.env*`、真实 API Key、Token、Secret 或 Webhook URL。
 
-## Rule 4 — 3D 建模自动路由
-涉及 3D 建模、CAD 零件、工程导出（`.stl`/`.3mf`/`.step`/`.glb`/`.obj`/`.blend`）或四视图预览时，自动选择最优引擎：参数化几何、布尔运算、水密网格与工程蓝图优先调用 `Sculta`；复杂材质灯光、绑定动画或手机视频实景测绘调用或衔接 `Blender 5.3`（`blender-anything`）。
+## Rule 4 — 已收录开源工具与领域技能自动路由（主动调用，无需用户点名）
+凡本机已安装技能（`~/.agents/skills/`、`~/.gemini/config/plugins/`）或本地已收录仓库（`D:\github专用仓库\plugins\`、`D:\github专用仓库\agent-projects-library\catalog\manifest.json`）与当前任务场景匹配时，必须主动识别并调用，不得等待用户显式指定工具名称：
+1. **前端开发、页面布局与浏览器扩展**：涉及 HTML/CSS/客户端 JS、响应式布局、栅格、间距或触控热区时，自动联合调用 `modern-web-guidance`（现代 Web 平台原生 API 与最佳实践）与 `design-system-layouts`（Apple HIG / Material 3 / Fluent 2 / Carbon / Atlassian / Ant Design 数值规范）；涉及浏览器扩展开发或上架时，自动调用 `chrome-extensions`。
+2. **桌面自动化与隔离计算机控制**：本机 GUI 操作优先调用 `agent-desktop` MCP；涉及沙箱隔离、多目标并发桌面/浏览器/终端控制时，主动评估并复用本地已收录的 `NVIDIA/NOCA`（`D:\github专用仓库\plugins\NOCA`）。
+3. **3D 建模与工程导出**：涉及 3D 建模、CAD 零件、工程导出（`.stl`/`.3mf`/`.step`/`.glb`/`.obj`/`.blend`）或四视图预览时，自动选择最优引擎：参数化几何、布尔运算、水密网格与工程蓝图优先调用 `Sculta`；复杂材质灯光、绑定动画或手机视频实景测绘调用或衔接 `Blender 5.3`（`blender-anything`）。
+4. **外部技能引入强制预检**：安装、更新或复用任何第三方 Skill 或脚本前，自动调用 `skill_audit_lite.py` 执行静态安全与供应链投毒预检（含 `LeaderboardCoup` 规则），未通过禁止加载执行。
 
 ## Rule 5 — 统一目录红线、唯一终版、零黑框与云端同步
 1. **目录落盘红线**：
