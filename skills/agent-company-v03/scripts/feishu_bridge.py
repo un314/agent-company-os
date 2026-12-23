@@ -1103,7 +1103,43 @@ def _infer_task_risk(task_body: str) -> str:
     return explicit or "L1"
 
 
-def _sdk_worker_available() -> bool:
+def _resolve_task_backend(cfg: dict[str, Any] | None = None) -> str:
+    config = cfg if isinstance(cfg, dict) else {}
+    raw = str(config.get("feishu_task_backend") or "deepseek").strip().lower()
+    return raw if raw in ("deepseek", "antigravity_sdk") else "deepseek"
+
+
+def _resolve_chat_backend(cfg: dict[str, Any] | None = None) -> str:
+    config = cfg if isinstance(cfg, dict) else {}
+    raw = str(config.get("feishu_chat_backend") or "deepseek").strip().lower()
+    return raw if raw in ("deepseek", "gemini") else "deepseek"
+
+
+def _backend_display_name(backend: str) -> str:
+    return "DeepSeek Agent" if backend == "deepseek" else "Antigravity SDK"
+
+
+def _resolve_deepseek_api_key(cfg: dict[str, Any] | None = None) -> str:
+    config = cfg if isinstance(cfg, dict) else {}
+    ds_cfg = config.get("deepseek") if isinstance(config.get("deepseek"), dict) else {}
+    return str(ds_cfg.get("api_key") or "").strip() or os.environ.get("DEEPSEEK_API_KEY", "").strip()
+
+
+def _redact_dual_secrets(text: str, cfg: dict[str, Any] | None = None) -> str:
+    cleaned = text or ""
+    gemini_key = _resolve_gemini_config(cfg).get("api_key", "")
+    deepseek_key = _resolve_deepseek_api_key(cfg)
+    for sec in (deepseek_key, gemini_key):
+        if sec:
+            cleaned = cleaned.replace(sec, "***")
+    return sanitize(cleaned)
+
+
+def _sdk_worker_available(cfg: dict[str, Any] | None = None) -> bool:
+    config = cfg if cfg is not None else load_config()
+    backend = _resolve_task_backend(config)
+    if backend == "deepseek":
+        return (TOOL_DIR / "deepseek_agent_worker.py").is_file() and bool(_resolve_deepseek_api_key(config))
     return (TOOL_DIR / "antigravity_sdk_worker.py").is_file()
 
 
@@ -1127,7 +1163,17 @@ def _should_run_antigravity_sdk(text: str) -> tuple[bool, str, str, str]:
     return True, task_body, risk, checklist
 
 
-def _create_sdk_ledger_task(task_body: str, risk: str, checklist: str, sender: str) -> str:
+def _create_sdk_ledger_task(
+    task_body: str,
+    risk: str,
+    checklist: str,
+    sender: str,
+    cfg: dict[str, Any] | None = None,
+) -> str:
+    config = cfg if cfg is not None else load_config()
+    backend = _resolve_task_backend(config)
+    backend_name = _backend_display_name(backend)
+    owner = "DeepSeekAgent" if backend == "deepseek" else "Gemini4Neon"
     ledger_script = TOOL_DIR / "task_ledger.py"
     compact_title = re.sub(r"\s+", " ", task_body).strip()[:80] or "飞书 SDK 任务"
     args = [
@@ -1139,7 +1185,7 @@ def _create_sdk_ledger_task(task_body: str, risk: str, checklist: str, sender: s
         "--risk",
         risk,
         "--owner",
-        "Gemini4Neon",
+        owner,
         "--hand",
         "antigravity_brain",
         "--source",
@@ -1147,7 +1193,7 @@ def _create_sdk_ledger_task(task_body: str, risk: str, checklist: str, sender: s
         "--status",
         "in_progress",
         "--note",
-        "飞书收到 L1 任务，已接单并启动 Antigravity SDK 真身就地执行",
+        f"飞书收到 L1 任务，已接单并启动 {backend_name} 执行",
         "--json",
     ]
     if sender:
@@ -1196,7 +1242,10 @@ def _execute_antigravity_sdk_worker(
     checklist: str,
     cfg: dict[str, Any],
 ) -> tuple[bool, str, str]:
-    worker = TOOL_DIR / "antigravity_sdk_worker.py"
+    backend = _resolve_task_backend(cfg)
+    backend_name = _backend_display_name(backend)
+    worker_name = "deepseek_agent_worker.py" if backend == "deepseek" else "antigravity_sdk_worker.py"
+    worker = TOOL_DIR / worker_name
     recent_ctx = _read_recent_chat_turns(STATE_DIR / "chat_inbox.jsonl", limit=6)
     prompt_lines = [
         f"任务号：{task_id or 'feishu-sdk'}",
@@ -1222,7 +1271,6 @@ def _execute_antigravity_sdk_worker(
         ],
         timeout=SDK_WORKER_TIMEOUT_SEC + 20,
     )
-    api_key = _resolve_gemini_config(cfg).get("api_key", "")
     payload: dict[str, Any] = {}
     try:
         parsed = json.loads(out) if out.strip() else {}
@@ -1232,12 +1280,12 @@ def _execute_antigravity_sdk_worker(
         payload = {}
 
     if code == 0 and payload.get("ok") and str(payload.get("content") or "").strip():
-        content = _redact_secret(str(payload.get("content") or "").strip(), api_key)
+        content = _redact_dual_secrets(str(payload.get("content") or "").strip(), cfg)
         elapsed_ms = payload.get("elapsed_ms", 0)
-        return True, content, f"elapsed_ms={elapsed_ms}"
+        return True, content, f"backend={backend_name}, elapsed_ms={elapsed_ms}"
 
     err_msg = str(payload.get("error") or (err or out).strip() or f"exit={code}")
-    return False, _redact_secret(err_msg, api_key), f"exit={code}"
+    return False, _redact_dual_secrets(err_msg, cfg), f"backend={backend_name}, exit={code}"
 
 
 def _run_sdk_task_background(
@@ -1251,32 +1299,35 @@ def _run_sdk_task_background(
     dry_run: bool,
     cfg: dict[str, Any],
 ) -> None:
-    api_key = _resolve_gemini_config(cfg).get("api_key", "")
+    backend_name = _backend_display_name(_resolve_task_backend(cfg))
     try:
         ok, content, meta = _execute_antigravity_sdk_worker(task_id, task_body, checklist, cfg)
         if ok:
             status = "delivered"
             note_summary = re.sub(r"\s+", " ", content).strip()[:160]
-            ledger_note = f"Antigravity SDK 执行完成（{meta}）：{note_summary}"
+            ledger_note = f"{backend_name} 执行完成（{meta}）：{note_summary}"
             final_reply = f"任务完成回执（{task_id or 'SDK'}）\n{content}"
         else:
             status = "blocked"
             note_summary = re.sub(r"\s+", " ", content).strip()[:160]
-            ledger_note = f"Antigravity SDK 执行受阻（{meta}）：{note_summary}"
+            ledger_note = f"{backend_name} 执行受阻（{meta}）：{note_summary}"
             final_reply = f"任务执行受阻（{task_id or 'SDK'}）\n原因：{content}"
     except Exception as exc:  # noqa: BLE001
         ok = False
         status = "blocked"
-        safe_exc = _redact_secret(str(exc), api_key)
-        ledger_note = f"Antigravity SDK 后台线程异常：{safe_exc[:160]}"
+        safe_exc = _redact_dual_secrets(str(exc), cfg)
+        ledger_note = f"{backend_name} 后台线程异常：{safe_exc[:160]}"
         final_reply = f"任务执行受阻（{task_id or 'SDK'}）\n原因：后台执行异常：{safe_exc}"
-        log(f"[ERROR] SDK 后台任务异常 task={task_id} err={safe_exc}")
+        log(f"[ERROR] {backend_name} 后台任务异常 task={task_id} err={safe_exc}")
 
-    final_reply = truncate(_redact_secret(final_reply, api_key))
+    final_reply = truncate(_redact_dual_secrets(final_reply, cfg))
     _update_sdk_ledger_task(task_id, status, ledger_note)
 
     sent_ok, _ = feishu_send(chat_id, final_reply, dry_run=dry_run, idem=message_id)
-    log(f"[SENT-SDK] task={task_id} status={status} chat={chat_id[:10]}… ok={sent_ok} chars={len(final_reply)}")
+    log(
+        f"[SENT-SDK] backend={backend_name} task={task_id} status={status} "
+        f"chat={chat_id[:10]}… ok={sent_ok} chars={len(final_reply)}"
+    )
 
     append_chat_inbox(
         STATE_DIR,
@@ -1322,20 +1373,21 @@ def handle_task(
     risk = _infer_task_risk(task_body)
     checklist = _extract(r"检查项\s*[:：]\s*(.+)", task_body)
 
-    if hand == "antigravity_brain" and risk == "L1" and _sdk_worker_available():
+    if hand == "antigravity_brain" and risk == "L1" and _sdk_worker_available(config):
+        backend_name = _backend_display_name(_resolve_task_backend(config))
         if dry_run:
             return truncate(
-                f"[DRY-RUN] L1 任务将直接启动 Antigravity SDK 真身就地执行：\n"
+                f"[DRY-RUN] L1 任务将直接启动 {backend_name} 执行：\n"
                 f"目标手：{hand}\n风险：{risk}\n任务：{task_body}"
             )
-        task_id = _create_sdk_ledger_task(task_body, risk, checklist, sender)
+        task_id = _create_sdk_ledger_task(task_body, risk, checklist, sender, cfg=config)
         ok, content, meta = _execute_antigravity_sdk_worker(task_id, task_body, checklist, config)
         status = "delivered" if ok else "blocked"
         note_summary = re.sub(r"\s+", " ", content).strip()[:160]
         _update_sdk_ledger_task(
             task_id,
             status,
-            f"Antigravity SDK 执行{'完成' if ok else '受阻'}（{meta}）：{note_summary}",
+            f"{backend_name} 执行{'完成' if ok else '受阻'}（{meta}）：{note_summary}",
         )
         record_work_memory(
             config,
@@ -1783,39 +1835,86 @@ def _gemini_chat(
     return ""
 
 
-def handle_chat(text: str, *, config: dict[str, Any] | None = None) -> str:
-    cfg = config if config is not None else load_config()
-    system_prompt = build_chat_system_prompt(cfg, query=text)
-
-    gemini_reply = _gemini_chat(text, system_prompt=system_prompt, config=cfg)
-    if gemini_reply:
-        return truncate(gemini_reply)
-
+def _deepseek_chat_worker(
+    prompt: str,
+    *,
+    system_prompt: str = SYSTEM_PROMPT,
+    timeout_sec: int = 120,
+    cfg: dict[str, Any] | None = None,
+) -> tuple[bool, str, int, str]:
+    """调用 deepseek_worker.py 进行轻问答/意图分类，返回 (ok, content, code, err_detail)。"""
     worker = TOOL_DIR / "deepseek_worker.py"
+    if not worker.is_file():
+        return False, "", 1, "deepseek_worker.py 不存在"
     code, out, err = run_cmd(
         [
             resolve_py(),
             str(worker),
             "--prompt",
-            text,
+            prompt,
             "--system",
             system_prompt,
+            "--timeout",
+            str(timeout_sec),
             "--json",
         ],
-        timeout=300,
+        timeout=timeout_sec + 15,
     )
     content = ""
+    err_detail = ""
     if code == 0:
         try:
             payload = json.loads(out)
-            if payload.get("ok"):
+            if isinstance(payload, dict) and payload.get("ok"):
                 content = str(payload.get("content") or "").strip()
         except json.JSONDecodeError:
             content = ""
     if content:
-        return truncate(content)
+        return True, _redact_dual_secrets(content, cfg), code, ""
+    err_detail = _redact_dual_secrets((err or out)[-500:], cfg)
+    return False, "", code, err_detail
 
-    # DeepSeek 直连不可用（欠费/密钥失效/超时）时，退回本机 Ollama，保证手机侧始终有回应
+
+def handle_chat(text: str, *, config: dict[str, Any] | None = None) -> str:
+    cfg = config if config is not None else load_config()
+    system_prompt = build_chat_system_prompt(cfg, query=text)
+    chat_backend = _resolve_chat_backend(cfg)
+
+    if chat_backend == "gemini":
+        gemini_reply = _gemini_chat(text, system_prompt=system_prompt, config=cfg)
+        if gemini_reply:
+            return truncate(gemini_reply)
+
+        ds_ok, ds_content, code, err_detail = _deepseek_chat_worker(
+            text,
+            system_prompt=system_prompt,
+            timeout_sec=180,
+            cfg=cfg,
+        )
+        if ds_ok and ds_content:
+            return truncate(ds_content)
+
+        log(f"[WARN] DeepSeek 轻问答不可用 code={code}，尝试本机 Ollama 兜底")
+        try:
+            fallback = _ollama_chat(text, system_prompt=system_prompt, config=cfg)
+            if fallback:
+                return truncate(f"（DeepSeek 暂不可用，已由本机 Ollama 回答）\n{fallback}")
+        except Exception as exc:  # noqa: BLE001
+            log(f"[ERROR] Ollama 兜底失败 {exc}")
+
+        detail = err_detail if code != 0 else "Gemini、DeepSeek 与 Ollama 均无有效回复"
+        return truncate(f"本机大脑暂时不可用：{detail}")
+
+    # 默认优先 DeepSeek（避免消耗 Gemini 免费层），失败后依次降级 Ollama -> Gemini
+    ds_ok, ds_content, code, err_detail = _deepseek_chat_worker(
+        text,
+        system_prompt=system_prompt,
+        timeout_sec=180,
+        cfg=cfg,
+    )
+    if ds_ok and ds_content:
+        return truncate(ds_content)
+
     log(f"[WARN] DeepSeek 轻问答不可用 code={code}，尝试本机 Ollama 兜底")
     try:
         fallback = _ollama_chat(text, system_prompt=system_prompt, config=cfg)
@@ -1824,7 +1923,11 @@ def handle_chat(text: str, *, config: dict[str, Any] | None = None) -> str:
     except Exception as exc:  # noqa: BLE001
         log(f"[ERROR] Ollama 兜底失败 {exc}")
 
-    detail = (err or out)[-500:] if code != 0 else "DeepSeek 与 Ollama 均无有效回复"
+    gemini_reply = _gemini_chat(text, system_prompt=system_prompt, config=cfg)
+    if gemini_reply:
+        return truncate(f"（DeepSeek 与 Ollama 暂不可用，已降级由 Gemini 回答）\n{gemini_reply}")
+
+    detail = err_detail if code != 0 else "DeepSeek、Ollama 与 Gemini 均无有效回复"
     return truncate(f"本机大脑暂时不可用：{detail}")
 
 
@@ -1891,10 +1994,34 @@ def classify_intent_with_llm(text: str, cfg: dict[str, Any] | None = None) -> tu
         return "chat", "antigravity_brain", "short_greeting"
 
     config = cfg if cfg is not None else load_config()
+    chat_backend = _resolve_chat_backend(config)
     recent_ctx = _read_recent_chat_turns(STATE_DIR / "chat_inbox.jsonl", limit=4)
     user_payload = f"{recent_ctx}\n\n【用户最新消息】\n{stripped}" if recent_ctx else f"【用户最新消息】\n{stripped}"
     try:
-        raw = _gemini_chat(user_payload, system_prompt=INTENT_CLASSIFIER_PROMPT, config=config)
+        raw = ""
+        if chat_backend == "gemini":
+            raw = _gemini_chat(user_payload, system_prompt=INTENT_CLASSIFIER_PROMPT, config=config)
+            if not raw:
+                ds_ok, ds_content, _, _ = _deepseek_chat_worker(
+                    user_payload,
+                    system_prompt=INTENT_CLASSIFIER_PROMPT,
+                    timeout_sec=20,
+                    cfg=config,
+                )
+                if ds_ok:
+                    raw = ds_content
+        else:
+            ds_ok, ds_content, _, _ = _deepseek_chat_worker(
+                user_payload,
+                system_prompt=INTENT_CLASSIFIER_PROMPT,
+                timeout_sec=20,
+                cfg=config,
+            )
+            if ds_ok:
+                raw = ds_content
+            else:
+                raw = _gemini_chat(user_payload, system_prompt=INTENT_CLASSIFIER_PROMPT, config=config)
+
         if raw:
             m = re.search(r"\{.*\}", raw, re.S)
             if m:
@@ -2023,15 +2150,16 @@ def process_event(event: dict[str, Any], cfg: dict[str, Any], *, dry_run: bool, 
         risk = _infer_task_risk(task_body)
         checklist = _extract(r"检查项\s*[:：]\s*(.+)", task_body)
 
-        if effective_hand == "antigravity_brain" and risk == "L1" and _sdk_worker_available() and not dry_run:
-            task_id = _create_sdk_ledger_task(task_body, risk, checklist, sender)
+        if effective_hand == "antigravity_brain" and risk == "L1" and _sdk_worker_available(cfg) and not dry_run:
+            backend_name = _backend_display_name(_resolve_task_backend(cfg))
+            task_id = _create_sdk_ledger_task(task_body, risk, checklist, sender, cfg=cfg)
             ack_text = (
-                f"已接单并启动 Antigravity 真身就地执行（任务号：{task_id or 'SDK'}）\n"
+                f"已接单并启动 {backend_name} 执行（任务号：{task_id or 'SDK'}）\n"
                 f"目标：{_short_title(task_body, max_len=36)}"
             )
             ack_idem = f"{message_id}-ack" if message_id else ""
             ack_ok, _ = feishu_send(chat_id, ack_text, dry_run=dry_run, idem=ack_idem)
-            log(f"[ACK-SDK] chat={chat_id[:10]}… task={task_id} ok={ack_ok}")
+            log(f"[ACK-SDK] backend={backend_name} chat={chat_id[:10]}… task={task_id} ok={ack_ok}")
             worker_thread = threading.Thread(
                 target=_run_sdk_task_background,
                 kwargs={
