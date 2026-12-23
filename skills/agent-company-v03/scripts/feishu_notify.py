@@ -29,7 +29,7 @@ import paths_util
 DEFAULT_CONFIG_PATH = paths_util.LOCAL_CONFIG_PATH
 
 EVENT_META: dict[str, tuple[str, str]] = {
-    "accepted": ("接单回执", "blue"),
+    "accepted": ("任务接收回执", "blue"),
     "approval": ("L2/L3 卡点审批", "orange"),
     "stale": ("任务超时提醒", "yellow"),
     "delivered": ("交付验收", "green"),
@@ -78,7 +78,7 @@ def build_payload(args: argparse.Namespace, secret: str) -> dict[str, Any]:
     if args.owner:
         body_lines.append(f"**负责人**：{args.owner}")
     if args.hand:
-        body_lines.append(f"**执行手**：{args.hand}")
+        body_lines.append(f"**执行器**：{args.hand}")
     if args.summary:
         body_lines.append("")
         body_lines.append(args.summary)
@@ -135,7 +135,7 @@ def _clean_summary_for_dm(summary: str, max_lines: int = 3) -> str:
         line = raw.strip()
         if not line:
             continue
-        if line.startswith(("执行手：", "回执文件：", "最后更新：", "（本任务仅提醒", "⚠️ 任务超时未回执")):
+        if line.startswith(("执行器：", "执行手：", "回执文件：", "最后更新：", "（本任务仅提醒", "⚠️ 任务超时未回执")):
             continue
         out.append(line.lstrip("- ").strip()[:160])
         if len(out) >= max_lines:
@@ -144,22 +144,22 @@ def _clean_summary_for_dm(summary: str, max_lines: int = 3) -> str:
 
 
 def build_plain_dm(args: argparse.Namespace) -> str:
-    """Build concise, human-friendly plain Chinese DM text (no jargon/IDs)."""
+    """Build concise, formal plain Chinese DM text."""
     title = (args.title or "").strip() or (args.task_id or "当前任务")
     summary = _clean_summary_for_dm(args.summary or "", max_lines=3)
     if args.event == "delivered":
-        return f"✅ 搞定了：{title}\n{summary}" if summary else f"✅ 搞定了：{title}"
+        return f"任务已完成：{title}\n{summary}" if summary else f"任务已完成：{title}"
     if args.event == "stale":
-        return f"⏸️ 有个活停住了：{title}\n很久没动静了（已自动静默，不再重复提醒）。需要继续或取消直接跟我说就行。"
+        return f"任务无新进展：{title}\n任务长时间未更新（已自动静默，不再重复提醒）。如需继续或取消请发送指令。"
     if args.event == "approval":
-        base = f"✋ 需要你拍板：{title}"
+        base = f"需要审批确认：{title}"
         if summary:
             base += f"\n{summary}"
-        return base + "\n直接回复「同意」或「取消」就行。"
+        return base + "\n请回复「同意」或「取消」以继续处理。"
     if args.event == "digest":
         raw_sum = (args.summary or "").strip()
-        return f"📰 今日简报\n{raw_sum}" if raw_sum else f"📰 {title}"
-    return f"📌 {title}\n{summary}" if summary else f"📌 {title}"
+        return f"每日汇总\n{raw_sum}" if raw_sum else title
+    return f"{title}\n{summary}" if summary else title
 
 
 def resolve_lark_cli() -> str:
@@ -229,7 +229,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--risk", default="L1", help="Risk level (L1/L2/L3)")
     parser.add_argument("--status", default="", help="Task status")
     parser.add_argument("--owner", default="Gemini4Neon", help="Owner")
-    parser.add_argument("--hand", default="H5-Gemini4Neon", help="Hand")
+    parser.add_argument("--hand", default="H5-Gemini4Neon", help="Executor identifier")
     parser.add_argument("--summary", default="", help="Markdown summary body")
     parser.add_argument("--webhook", default=None, help="Webhook URL override")
     parser.add_argument("--secret", default=None, help="Signing secret override")

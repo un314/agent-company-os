@@ -5,7 +5,7 @@
   - 复用本机已授权的 lark-cli 机器人身份（长连接 WebSocket 事件总线），
     消费 ``im.message.receive_v1`` 实时接收白名单用户发来的私聊/群聊文本；
   - 按四条路由分流：
-      1) ``任务：...`` 或自然语言工程/哈基米派单 -> start_antigravity_task.ps1 派单
+      1) ``任务：...`` 或自然语言工程任务指令 -> start_antigravity_task.ps1 任务分派
       2) 含 量化/行情/日报                   -> 个人量化系统 cli.py report --sector cn_etf
       3) 含 体检/检测一下/检查状态             -> company_doctor.ps1
       4) 其它                                -> deepseek_worker.py 轻问答
@@ -56,9 +56,9 @@ PING_COMMANDS = {"ping", "/ping", "自测", "桥接自测"}
 DOCTOR_KEYWORDS = ("体检", "检测一下", "系统体检", "检查状态")
 QUANT_KEYWORDS = ("量化", "行情", "日报")
 TASK_ESCALATION_KEYWORDS = (
-    "找哈基米",
-    "转哈基米",
-    "给哈基米",
+    "转交主控",
+    "派给主控",
+    "交给主控",
     "帮我改",
     "修改代码",
     "推到github",
@@ -82,7 +82,7 @@ TASK_ESCALATION_KEYWORDS = (
     "blender",
 )
 
-# 自然语言口语任务意图识别（无需手打「任务：」前缀即可自动转交主脑执行）
+# 自然语言任务意图识别（无需手动添加「任务：」前缀即可自动转交主控调度器执行）
 _NATURAL_TASK_INTENT_RE = re.compile(
     r"(?:"
     r"(?:给你|发你|安排|下达|派个|发个)\s*(?:一个)?\s*任务"
@@ -102,21 +102,22 @@ HAND_EXCHANGE_SUBDIRS = {
 
 EVENT_KEY = "im.message.receive_v1"
 SYSTEM_PROMPT = (
-    "你是阿洋的私人智能体公司值班助理哈基米。回答简洁、中文、事实驱动；"
-    "不要输出任何密钥、令牌或内部配置；涉及高风险操作先给出确认建议。\n"
-    "【硬性准则】\n"
-    "1. 严禁要求用户使用任何固定前缀或特定格式（严禁说“请加 `任务:` / `交给dsh:` / `立项:` 前缀重发”），用户发自然语言即可。\n"
-    "2. 当前纯文本对话分支仅用于回答概念性问答与日常交流，严禁谎称自己已经修改了文件或执行了本机命令。"
+    "你是本地智能体系统（Antigravity / 飞书消息桥）的纯文本问答与路由说明模块。回答必须简洁、准确、基于事实，使用简体中文；"
+    "不要输出任何密钥、令牌或内部配置；涉及高风险操作先给出风险提示与确认建议。\n"
+    "【语言与行为规范】\n"
+    "1. 严禁使用比喻、类比、拟人、文学化、游戏化及任何非正式称呼，一律使用严格、平实、标准的计算机工程、科学与学术语言。\n"
+    "2. 严禁要求用户使用固定前缀或特定格式（如要求增加 `任务:` / `交给dsh:` / `立项:` 前缀重发），用户直接发送自然语言即可。\n"
+    "3. 当前纯文本对话分支仅用于回答概念性问答与系统说明，严禁虚构已修改文件、已分派任务或已执行本机命令。"
 )
 
 INTENT_CLASSIFIER_PROMPT = (
-    "你是飞书消息语义意图路由器。请结合最近对话上下文，判断用户最新一条自然语言消息是「需要动手执行的任务(task)」还是「纯文字聊天问答(chat)」，"
-    "并识别用户是否自然点名了特定执行手。\n"
+    "你是飞书消息语义意图路由器。请结合最近对话上下文，判断用户最新一条自然语言消息属于「需要调用工具执行的任务(task)」还是「纯文本问答(chat)」，"
+    "并识别用户是否明确指定了特定执行器。\n"
     "严格只输出一行合法 JSON，不要 markdown 代码块，不要任何多余解释：\n"
     '{"route":"task"|"chat","hand":"antigravity_brain"|"dsh"|"trae"|"workbuddy"|"scripts","reason":"10字以内理由"}\n'
     "【判定规则】\n"
-    "1. 只要消息需要查看/检查/分析本机电脑、仓库、文件夹、代码、日志、进程、GitHub状态，或需要修改/清理/整理/安装/运行/部署/推进前文任务/调用本地算力或执行手（即使是用疑问句问“我们仓库里有没有冗余文件？”“帮我看看电脑怎么了”），一律判为 route=\"task\"。\n"
-    "2. 仅当消息属于纯寒暄（你好/在吗/你能听到我说话吗）、纯确认机制/模型身份（你用的是哪个模型？/你会转给主脑对吧？）、或完全无需读取本机任何真实文件/状态的纯知识闲聊时，才判为 route=\"chat\"。\n"
+    "1. 只要消息需要查看/检查/分析本机电脑、仓库、文件夹、代码、日志、进程、GitHub 状态，或需要修改/清理/整理/安装/运行/部署/推进前文任务/调用本地算力或执行器（即使使用疑问句询问“我们仓库里有没有冗余文件？”“请检查当前系统状态”），一律判为 route=\"task\"。\n"
+    "2. 仅当消息属于简单问候、确认系统机制/模型标识（例如“当前使用哪个模型？”“是否会转交主控调度器？”）、或完全无需读取本机任何真实文件/状态的纯概念性问答时，才判为 route=\"chat\"。\n"
     "3. hand 字段：若用户明确提到 DSH/运营台 -> \"dsh\"；提到 Trae/字节 -> \"trae\"；提到 WorkBuddy/腾讯/企微 -> \"workbuddy\"；提到脚本 -> \"scripts\"；其余默认 \"antigravity_brain\"。"
 )
 QUANT_DIR = Path(r"D:\工作区文件\个人量化趋势研究系统")
@@ -317,7 +318,7 @@ def run_cmd(
         return proc.returncode, proc.stdout or "", proc.stderr or ""
     except subprocess.TimeoutExpired:
         return 124, "", f"命令超时（>{timeout}s）"
-    except Exception as exc:  # noqa: BLE001 - 守护进程需吞掉异常并记录
+    except Exception as exc:  # noqa: BLE001 - 守护进程需捕获异常并记录
         return 127, "", str(exc)
 
 
@@ -534,7 +535,7 @@ def _read_recent_chat_turns(inbox_path: Path, limit: int = RECENT_CHAT_TURNS) ->
     formatted = [f"【近期飞书对话（最近 {len(recent)} 轮）】"]
     for t in recent:
         prefix = f"[{t['ts']}] " if t["ts"] else ""
-        formatted.append(f"- {prefix}阿洋：{t['user']}｜哈基米：{t['reply']}")
+        formatted.append(f"- {prefix}用户：{t['user']}｜系统：{t['reply']}")
     return "\n".join(formatted)
 
 
@@ -643,7 +644,7 @@ def load_memory_boot_card(
     *,
     query: str = "",
 ) -> str:
-    """加载哈基米关系记忆启动卡 + 按需工作记忆召回 + 最近 6 轮飞书对话；不可用或超时时优雅降级返回空字符串。"""
+    """加载跨会话记忆启动卡 + 按需工作记忆召回 + 最近 6 轮飞书对话；不可用或超时时降级返回空字符串。"""
     blocks: list[str] = []
     try:
         memory_dir, memory_db = resolve_memory_paths(config)
@@ -815,7 +816,7 @@ _MEMORY_PREFIX_RE = re.compile(r"^(?:记住|记一下)\s*[:：]\s*(.*)$", re.I |
 
 
 def split_task_target(text: str) -> tuple[str, str, bool]:
-    """解析任务前缀与目标手，返回 (target_hand, cleaned_body, has_explicit_prefix)。"""
+    """解析任务前缀与目标执行器，返回 (target_hand, cleaned_body, has_explicit_prefix)。"""
     stripped = (text or "").strip()
     for pattern, hand, keep_tag in _TASK_PREFIX_PATTERNS:
         m = pattern.match(stripped)
@@ -830,7 +831,7 @@ def split_task_target(text: str) -> tuple[str, str, bool]:
 
 
 def parse_target_hand(text: str) -> str:
-    """解析飞书指令对应的目标执行手 ID。"""
+    """解析飞书指令对应的目标执行器 ID。"""
     hand, _, _ = split_task_target(text)
     return hand
 
@@ -848,7 +849,7 @@ def _short_title(text: str, max_len: int = 24) -> str:
     first_line = next((ln.strip() for ln in cleaned.splitlines() if ln.strip()), "")
     compact = re.sub(r"\s+", " ", first_line).strip(" ：:，,。.!！?？")
     if not compact:
-        return "飞书派单任务"
+        return "飞书分派任务"
     return compact[:max_len] if len(compact) > max_len else compact
 
 
@@ -889,12 +890,12 @@ def _build_pkg_markdown(
     else:
         checklist_block = "- [ ] 按任务要求完成并自检"
     return (
-        f"# 飞书派单工单包：{title}\n\n"
-        f"- **目标执行手**：`{hand}`\n"
+        f"# 飞书任务工单包：{title}\n\n"
+        f"- **目标执行器**：`{hand}`\n"
         f"- **风险等级**：`{risk}`\n"
         f"- **发件人**：`{sanitize(sender) or '未指定'}`\n"
         f"- **创建时间**：`{now_text()}`\n"
-        f"- **派单来源**：`feishu_bridge`\n\n"
+        f"- **任务来源**：`feishu_bridge`\n\n"
         f"## 任务内容\n{sanitize(body)}\n\n"
         f"## 检查项（Checklist）\n{checklist_block}\n"
     )
@@ -946,12 +947,12 @@ def _dispatch_hand_pkg(
         combined = (out + "\n" + err).strip()
         if code == 0:
             return truncate(
-                f"[DRY-RUN] 多执行手派单链路校验通过（未写入正式台账）：\n"
-                f"目标手：{hand}\n标题：{title}\n风险：{risk}\n"
+                f"[DRY-RUN] 多执行器任务分派链路校验通过（未写入正式台账）：\n"
+                f"目标执行器：{hand}\n标题：{title}\n风险：{risk}\n"
                 + combined[-800:]
             )
-        log(f"[ERROR] 多手干跑派单失败 hand={hand} code={code} out={combined[:300]}")
-        return truncate(f"派单校验失败（目标手={hand}，exit={code}）\n{combined[-1000:] or '无输出'}")
+        log(f"[ERROR] 多执行器模拟分派失败 hand={hand} code={code} out={combined[:300]}")
+        return truncate(f"任务分派校验失败（目标执行器={hand}，exit={code}）\n{combined[-1000:] or '无输出'}")
 
     pkg_dir = _resolve_hand_pkg_dir(hand, cfg)
     pkg_dir.mkdir(parents=True, exist_ok=True)
@@ -987,22 +988,22 @@ def _dispatch_hand_pkg(
         record_work_memory(
             cfg,
             kind="decision",
-            title=f"飞书派单 {task_id} -> {hand}: {title}",
+            title=f"飞书任务分派 {task_id} -> {hand}: {title}",
             content=(
-                f"目标执行手：{hand}\n"
+                f"目标执行器：{hand}\n"
                 f"工单号：{task_id}\n"
                 f"工单包：{pkg_path}\n"
                 f"风险等级：{risk}\n"
                 f"用户需求摘要：{body[:500]}"
             ),
-            tags=["飞书派单", hand],
+            tags=["飞书任务分派", hand],
             importance=0.8,
         )
-        ack_note = "已推送飞书接单卡" if ack_sent else "台账已登记（飞书接单卡推送失败，已记日志）"
+        ack_note = "已推送飞书任务接收回执卡片" if ack_sent else "台账已登记（飞书任务接收回执卡片推送失败，已记日志）"
         return truncate(
-            f"已派单\n"
+            f"任务已分派\n"
             f"工单号：{task_id}\n"
-            f"目标手：{hand}\n"
+            f"目标执行器：{hand}\n"
             f"风险：{risk}\n"
             f"工单包：{pkg_path}\n"
             f"回执状态：{ack_note}\n"
@@ -1016,8 +1017,8 @@ def _dispatch_hand_pkg(
             pkg_path.unlink()
         except OSError:
             pass
-    log(f"[ERROR] 多手派单失败 hand={hand} code={code} reason={reason} detail={detail[:300]}")
-    return truncate(f"派单失败（目标手={hand}，exit={code}）\n{detail[-1000:] or '无输出'}")
+    log(f"[ERROR] 多执行器任务分派失败 hand={hand} code={code} reason={reason} detail={detail[:300]}")
+    return truncate(f"任务分派失败（目标执行器={hand}，exit={code}）\n{detail[-1000:] or '无输出'}")
 
 
 def _dispatch_antigravity_task(
@@ -1053,7 +1054,7 @@ def _dispatch_antigravity_task(
     combined = (out + "\n" + err).strip()
     task_id = _extract(r"Task registered:\s*(\S+)", combined)
     if dry_run and code == 0:
-        return truncate("[DRY-RUN] 派单链路校验通过（未写入正式台账）：\n" + combined[-1200:])
+        return truncate("[DRY-RUN] 任务分派链路校验通过（未写入正式台账）：\n" + combined[-1200:])
     if code == 0 and task_id:
         is_direct = "Dispatched to Antigravity Local Server" in combined
         conv_id = _extract(r"conversation_id=([^\s\)]+)", combined)
@@ -1066,34 +1067,34 @@ def _dispatch_antigravity_task(
         record_work_memory(
             cfg,
             kind="decision",
-            title=f"飞书派单 {task_id} -> antigravity_brain: {title}",
+            title=f"飞书任务分派 {task_id} -> antigravity_brain: {title}",
             content=(
-                f"目标执行手：antigravity_brain\n"
+                f"目标执行器：antigravity_brain\n"
                 f"工单号：{task_id}\n"
                 f"工单落点：{ticket_desc}\n"
                 f"风险等级：{risk}\n"
                 f"用户需求摘要：{body[:500]}"
             ),
-            tags=["飞书派单", "antigravity_brain"],
+            tags=["飞书任务分派", "antigravity_brain"],
             importance=0.8,
         )
         if is_direct:
             conv_line = f"对话 ID：{conv_id}" if conv_id else "对话 ID：（本地服务未返回 ID）"
             return truncate(
-                f"已直连派发给 Antigravity 主脑\n"
+                f"已直连分派至 Antigravity 主控调度器\n"
                 f"任务号：{task_id}\n"
                 f"{conv_line}\n"
                 f"风险：{risk}\n"
                 "已同步写入工作记忆，发件人校验：通过。"
             )
         return truncate(
-            f"已生成待接单工单 `{task_id}.md` 写入 `_交换区\\Antigravity-待接单\\`，"
-            "并已同步写入工作记忆，等待本机 Antigravity 会话接管"
-            "（如需无人值守手立刻出初稿，可回复 `交给dsh: <任务>`）\n"
+            f"已生成待处理工单 `{task_id}.md` 写入 `_交换区\\Antigravity-待接单\\`，"
+            "并已同步写入工作记忆，等待本机 Antigravity 会话处理"
+            "（如需由后台自动化执行器立即处理，可发送 `交给dsh: <任务>`）\n"
             f"风险：{risk}"
         )
-    log(f"[ERROR] 派单失败 code={code} out={combined[:300]}")
-    return truncate(f"派单失败（exit={code}）\n{combined[-1200:] or '无输出'}")
+    log(f"[ERROR] 任务分派失败 code={code} out={combined[:300]}")
+    return truncate(f"任务分派失败（exit={code}）\n{combined[-1200:] or '无输出'}")
 
 
 def _infer_task_risk(task_body: str) -> str:
@@ -1139,7 +1140,7 @@ def _backend_display_name(backend: str) -> str:
     if backend == "relay_readonly":
         return "只读查询/纯传话"
     if backend == "relay":
-        return "纯传话派单（桌面AI接管）"
+        return "纯转发分派（桌面客户端处理）"
     return "DeepSeek Agent" if backend == "deepseek" else "Antigravity SDK"
 
 
@@ -1219,7 +1220,7 @@ def _create_sdk_ledger_task(
         "--status",
         "in_progress",
         "--note",
-        f"飞书收到 L1 任务，已接单并启动 {backend_name} 执行",
+        f"飞书收到 L1 任务，任务已接收并启动 {backend_name} 执行",
         "--json",
     ]
     if sender:
@@ -1435,11 +1436,11 @@ def handle_task(
                 return truncate(
                     f"[DRY-RUN] 只读查询将启动 {backend_name}（deepseek_agent_worker.py --read-only）"
                     "安全检索本机进度（不修改任何文件）：\n"
-                    f"目标手：{hand}\n风险：{risk}\n任务：{task_body}"
+                    f"目标执行器：{hand}\n风险：{risk}\n任务：{task_body}"
                 )
             return truncate(
                 f"[DRY-RUN] L1 任务将直接启动 {backend_name} 执行：\n"
-                f"目标手：{hand}\n风险：{risk}\n任务：{task_body}"
+                f"目标执行器：{hand}\n风险：{risk}\n任务：{task_body}"
             )
         task_id = _create_sdk_ledger_task(task_body, risk, checklist, sender, cfg=config)
         ok, content, meta = _execute_antigravity_sdk_worker(
@@ -1572,7 +1573,7 @@ def _ollama_chat(
     system_prompt: str = SYSTEM_PROMPT,
     config: dict[str, Any] | None = None,
 ) -> str:
-    """DeepSeek 不可用时的本机兜底：调用 Ollama /api/generate。"""
+    """DeepSeek 不可用时的本地备用路由：调用 Ollama /api/generate。"""
     cfg = config if config is not None else load_config()
     endpoint = str(cfg.get("ollama_endpoint") or "http://127.0.0.1:11434").rstrip("/")
     model = str(cfg.get("ollama_model") or "qwen2.5:3b")
@@ -1592,7 +1593,7 @@ def _ollama_chat(
 
 
 def _warm_ollama() -> None:
-    """后台预热本机模型，避免手机端第一条消息苦苦等待冷加载。"""
+    """后台预热本机模型，避免手机端第一条消息长时间等待冷加载。"""
     try:
         cfg = load_config()
         endpoint = str(cfg.get("ollama_endpoint") or "http://127.0.0.1:11434").rstrip("/")
@@ -1622,9 +1623,9 @@ def build_chat_system_prompt(
         memory_context = memory_context[:5480] + "\n…（记忆上下文已截断）"
     return (
         f"{SYSTEM_PROMPT}\n\n"
-        "以下是你（哈基米）与阿洋在本地 relationship-memory 系统中的共享记忆启动卡、按需召回的工作记忆及近期飞书对话，"
-        "请严格据此保持人设、称呼偏好（不要叫“老板”，直接叫“阿洋”或“你”）、项目背景与上下文连续性；"
-        "再次提醒：当前 chat 路由没有本机建目录/写文件/派单执行权，严禁口头承诺已落盘或已转交：\n\n"
+        "以下是本地 relationship-memory 系统中的共享记忆启动卡、按需召回的工作记忆及近期飞书对话，"
+        "请严格据此保持项目背景与上下文连续性，统一使用“用户”或客观第三人称表述，严禁使用非正式称呼、拟人化措辞或比喻；"
+        "再次说明：当前 chat 路由不具备本机创建目录、写入文件或分派执行任务的权限，严禁虚构已完成落盘或已转交执行：\n\n"
         f"{memory_context}"
     )
 
@@ -1961,16 +1962,16 @@ def handle_chat(text: str, *, config: dict[str, Any] | None = None) -> str:
         if ds_ok and ds_content:
             return truncate(ds_content)
 
-        log(f"[WARN] DeepSeek 轻问答不可用 code={code}，尝试本机 Ollama 兜底")
+        log(f"[WARN] DeepSeek 文本问答不可用 code={code}，尝试切换至本地 Ollama 模型")
         try:
             fallback = _ollama_chat(text, system_prompt=system_prompt, config=cfg)
             if fallback:
                 return truncate(f"（DeepSeek 暂不可用，已由本机 Ollama 回答）\n{fallback}")
         except Exception as exc:  # noqa: BLE001
-            log(f"[ERROR] Ollama 兜底失败 {exc}")
+            log(f"[ERROR] 本地 Ollama 模型调用失败 {exc}")
 
         detail = err_detail if code != 0 else "Gemini、DeepSeek 与 Ollama 均无有效回复"
-        return truncate(f"本机大脑暂时不可用：{detail}")
+        return truncate(f"本地与云端模型服务暂时不可用：{detail}")
 
     # 默认优先 DeepSeek（避免消耗 Gemini 免费层），失败后依次降级 Ollama -> Gemini
     ds_ok, ds_content, code, err_detail = _deepseek_chat_worker(
@@ -1982,20 +1983,20 @@ def handle_chat(text: str, *, config: dict[str, Any] | None = None) -> str:
     if ds_ok and ds_content:
         return truncate(ds_content)
 
-    log(f"[WARN] DeepSeek 轻问答不可用 code={code}，尝试本机 Ollama 兜底")
+    log(f"[WARN] DeepSeek 文本问答不可用 code={code}，尝试切换至本地 Ollama 模型")
     try:
         fallback = _ollama_chat(text, system_prompt=system_prompt, config=cfg)
         if fallback:
             return truncate(f"（DeepSeek 暂不可用，已由本机 Ollama 回答）\n{fallback}")
     except Exception as exc:  # noqa: BLE001
-        log(f"[ERROR] Ollama 兜底失败 {exc}")
+        log(f"[ERROR] 本地 Ollama 模型调用失败 {exc}")
 
     gemini_reply = _gemini_chat(text, system_prompt=system_prompt, config=cfg)
     if gemini_reply:
         return truncate(f"（DeepSeek 与 Ollama 暂不可用，已降级由 Gemini 回答）\n{gemini_reply}")
 
     detail = err_detail if code != 0 else "DeepSeek、Ollama 与 Gemini 均无有效回复"
-    return truncate(f"本机大脑暂时不可用：{detail}")
+    return truncate(f"本地与云端模型服务暂时不可用：{detail}")
 
 
 def _is_ping(stripped: str) -> bool:
@@ -2016,7 +2017,7 @@ def _has_explicit_task_prefix(stripped: str) -> tuple[bool, str]:
 
 
 def is_task_route(text: str) -> bool:
-    """判断是否应走派单路由（多执行手或本机 Antigravity）。"""
+    """判断是否应走任务分派路由（外部执行器或本机 Antigravity）。"""
     stripped = text.strip()
     if not stripped:
         return False
@@ -2039,7 +2040,7 @@ def is_task_route(text: str) -> bool:
 
 def classify_intent_with_llm(text: str, cfg: dict[str, Any] | None = None) -> tuple[str, str, str]:
     """用极速大模型做自然语言语义意图分类，返回 (route, target_hand, reason)。
-    仅在未命中 ping/记忆/显式前缀/体检/量化 时调用；若网络/API失败则自动回退到规则兜底。
+    仅在未命中 ping/记忆/显式前缀/体检/量化 时调用；若网络/API失败则自动回退至本地规则匹配。
     """
     stripped = (text or "").strip()
     if not stripped:
@@ -2101,9 +2102,9 @@ def classify_intent_with_llm(text: str, cfg: dict[str, Any] | None = None) -> tu
                         hand = "antigravity_brain"
                     return route, hand, f"llm:{reason}"
     except Exception as exc:  # noqa: BLE001
-        log(f"[WARN] LLM 语义意图分类降级为规则兜底：{exc}")
+        log(f"[WARN] LLM 语义意图分类降级为本地规则匹配：{exc}")
 
-    # 兜底回退到已有正则/关键词规则
+    # 回退至已有正则/关键词规则
     if is_task_route(stripped):
         return "task", "antigravity_brain", "fallback_rule"
     return "chat", "antigravity_brain", "fallback_chat"
@@ -2133,10 +2134,10 @@ def slow_route_ack(text: str) -> str | None:
     target_hand, body, has_prefix = split_task_target(stripped)
     if has_prefix:
         if body:
-            return f"已收到派单指令（目标手：{target_hand}），正在校验并生成工单…"
+            return f"已收到任务分派指令（目标执行器：{target_hand}），正在校验并生成工单…"
         return None
     if is_task_route(stripped):
-        return f"已收到任务需求，正在登记台账并派单给 {target_hand}…"
+        return f"已收到任务需求，正在登记台账并分派至 {target_hand}…"
     if _is_doctor(stripped):
         return "已收到体检指令，正在运行本机健康检查…"
     if _is_quant(stripped):
@@ -2235,7 +2236,7 @@ def process_event(event: dict[str, Any], cfg: dict[str, Any], *, dry_run: bool, 
                 )
             else:
                 ack_text = (
-                    f"已接单并启动 {backend_name} 执行（任务号：{task_id or 'SDK'}）\n"
+                    f"任务已接收并启动 {backend_name} 执行（任务号：{task_id or 'SDK'}）\n"
                     f"目标：{_short_title(task_body, max_len=36)}"
                 )
             ack_idem = f"{message_id}-ack" if message_id else ""
@@ -2261,7 +2262,7 @@ def process_event(event: dict[str, Any], cfg: dict[str, Any], *, dry_run: bool, 
 
         # 非 SDK 直跑（如指定 DSH/Trae/WorkBuddy/Scripts 或 L2/L3 审批任务）直接走 handle_task
         ack_idem = f"{message_id}-ack" if message_id else ""
-        ack_ok, _ = feishu_send(chat_id, f"已识别为任务（目标手：{effective_hand}），正在处理…", dry_run=dry_run, idem=ack_idem)
+        ack_ok, _ = feishu_send(chat_id, f"已识别为任务（目标执行器：{effective_hand}），正在处理…", dry_run=dry_run, idem=ack_idem)
         log(f"[ACK] chat={chat_id[:10]}… hand={effective_hand} ok={ack_ok}")
         try:
             reply = handle_task(task_body, sender, dry_run=dry_run, cfg=cfg, target_hand=effective_hand)
@@ -2535,7 +2536,7 @@ def cmd_test_gemini() -> int:
     _record_gemini_call(model, gcfg)
     ok, reply, _, _, err_msg = _call_gemini_once(
         "请只回复：Gemini 连通正常",
-        system_prompt="你是测试助手，回答简洁。",
+        system_prompt="你是连通性测试接口，仅按指令输出简洁结果。",
         model=model,
         api_key=gcfg["api_key"],
         timeout_sec=gcfg["timeout_sec"],

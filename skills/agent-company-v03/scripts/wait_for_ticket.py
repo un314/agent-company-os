@@ -361,7 +361,7 @@ def run_selftest() -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="守望本地 TASK-*.md 工单队列，检测到新工单后输出正文并以退出码 0 结束以触发唤醒通知。"
+        description="监听本地 TASK-*.md 待处理队列，检测到新工单后输出正文并以退出码 0 结束以触发唤醒通知。"
     )
     parser.add_argument(
         "--queue-dir",

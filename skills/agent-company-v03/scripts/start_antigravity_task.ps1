@@ -149,7 +149,7 @@ try {
         "任务内容：$TaskText",
         "检查项：$Checklist",
         "风控提示：$approvalNote",
-        "约束：Claude 自动消耗已关闭（claude_auto_enabled=false），请以 Gemini 4 Neon 主脑编排。"
+        "约束：Claude 自动消耗已关闭（claude_auto_enabled=false），请以 Gemini 4 Neon 主控调度器编排。"
     ) -join "`n"
 
     $lsAddr = $env:ANTIGRAVITY_LS_ADDRESS
@@ -200,7 +200,7 @@ try {
 - **初始状态**：$($taskObj.status)
 - **发件人**：$(if ($SenderId) { $SenderId } else { "未指定" })
 - **创建时间**：$($taskObj.created_at)
-- **派发方式**：本地兜底队列（Antigravity Local Server 未直连）
+- **派发方式**：本地队列（Antigravity Local Server 未直连）
 - **风控提示**：$approvalNote
 
 ## 检查项（Checklist）
