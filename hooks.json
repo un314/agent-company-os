@@ -1,0 +1,12 @@
+{
+  "agent-company-context-guard": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "py \"D:/智能体公司/08_机房/工具/v0.3/context_budget_hook.py\"",
+        "timeout": 5
+      }
+    ]
+  }
+}
