@@ -38,6 +38,63 @@ from google.antigravity.hooks import policy  # noqa: E402
 DEFAULT_FLASH_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_CLASH_PORT = 7897
 DEFAULT_TIMEOUT_SEC = 180
+MAX_RATE_LIMIT_RETRIES = 2
+RATE_LIMIT_RETRY_BUFFER_SEC = 2.0
+RATE_LIMIT_MIN_REMAINING_SEC = 20.0
+USER_ERROR_MAX_LEN = 400
+
+
+class _RateLimitFriendlyError(RuntimeError):
+    """Rate-limit error already formatted as a concise user-facing message."""
+
+
+def _is_rate_limit_error(exc_text: str) -> bool:
+    """Return True if exception text indicates an API 429 / quota rate limit."""
+    if not exc_text:
+        return False
+    lowered = exc_text.lower()
+    if re.search(r"(?<![0-9])429(?![0-9])", lowered):
+        return True
+    return any(
+        marker in lowered
+        for marker in (
+            "resource_exhausted",
+            "exceeded your current quota",
+            "rate limit",
+        )
+    )
+
+
+def _extract_retry_delay_sec(exc_text: str, default: float = 20.0) -> float:
+    """Extract retry delay in seconds from exception text, clamped to [5.0, 65.0]."""
+    delay = default
+    if exc_text:
+        match = re.search(r"retry\s+in\s+(\d+(?:\.\d+)?)s", exc_text, re.IGNORECASE)
+        if not match:
+            match = re.search(r"retryDelay[:\s'\"]*(\d+(?:\.\d+)?)s", exc_text, re.IGNORECASE)
+        if match:
+            try:
+                delay = float(match.group(1))
+            except ValueError:
+                delay = default
+    return max(5.0, min(65.0, delay))
+
+
+def _format_user_error(exc: Exception, model: str) -> str:
+    """Format an exception as a concise user-facing Chinese error message."""
+    if isinstance(exc, _RateLimitFriendlyError):
+        return str(exc)
+    exc_text = str(exc)
+    if _is_rate_limit_error(exc_text):
+        wait_sec = round(_extract_retry_delay_sec(exc_text))
+        return (
+            f"Google Gemini API 免费层触发分钟级限流（Error 429，模型 {model}，免费层约 15 次/分钟）；"
+            f"等待约 {wait_sec} 秒后即可自动恢复，飞书通道本身正常。"
+        )
+    msg = f"Antigravity SDK 执行异常：{exc_text}"
+    if len(msg) > USER_ERROR_MAX_LEN:
+        return msg[: USER_ERROR_MAX_LEN - 3] + "..."
+    return msg
 
 READ_ONLY_TOOLS = [
     BuiltinTools.VIEW_FILE,
@@ -195,18 +252,40 @@ async def execute_task(
     read_only: bool,
     proxy_env: dict[str, str] | None,
 ) -> tuple[str, str | None]:
-    """Enforce timeout via asyncio.wait_for around the Agent session."""
-    return await asyncio.wait_for(
-        _run_agent_once(
-            prompt=prompt,
-            model=model,
-            api_key=api_key,
-            cwd=cwd,
-            read_only=read_only,
-            proxy_env=proxy_env,
-        ),
-        timeout=float(timeout_sec),
-    )
+    """Enforce total timeout and auto-retry transient 429 rate-limit errors."""
+    deadline = time.monotonic() + float(timeout_sec)
+    max_attempts = 1 + MAX_RATE_LIMIT_RETRIES
+
+    for attempt in range(max_attempts):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"Antigravity SDK 执行超时（>{timeout_sec}s）")
+        try:
+            return await asyncio.wait_for(
+                _run_agent_once(
+                    prompt=prompt,
+                    model=model,
+                    api_key=api_key,
+                    cwd=cwd,
+                    read_only=read_only,
+                    proxy_env=proxy_env,
+                ),
+                timeout=remaining,
+            )
+        except TimeoutError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            exc_text = str(exc)
+            if not _is_rate_limit_error(exc_text):
+                raise
+            wait_sec = _extract_retry_delay_sec(exc_text) + RATE_LIMIT_RETRY_BUFFER_SEC
+            remaining = deadline - time.monotonic()
+            if attempt < max_attempts - 1 and remaining - wait_sec >= RATE_LIMIT_MIN_REMAINING_SEC:
+                await asyncio.sleep(wait_sec)
+                continue
+            raise _RateLimitFriendlyError(_format_user_error(exc, model)) from exc
+
+    raise TimeoutError(f"Antigravity SDK 执行超时（>{timeout_sec}s）")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -382,7 +461,7 @@ def main() -> int:
             read_only=args.read_only,
             cwd=cwd,
             elapsed_ms=elapsed_ms,
-            error=f"Antigravity SDK 执行异常：{exc}",
+            error=_format_user_error(exc, model),
             api_key=api_key,
         )
         return 1
