@@ -31,7 +31,7 @@ import paths_util  # noqa: E402
 DEFAULT_BASE_URL = "https://api.deepseek.com"
 DEFAULT_MODEL = "deepseek-chat"
 DEFAULT_TIMEOUT_SEC = 180
-DEFAULT_MAX_STEPS = 25
+DEFAULT_MAX_STEPS = 35
 DEFAULT_MAX_TOKENS = 4096
 DEFAULT_TEMPERATURE = 0.2
 RETRY_BACKOFF_SECS = (2.0, 5.0)
@@ -42,7 +42,7 @@ SEARCH_MAX_FILE_BYTES = 1024 * 1024
 SEARCH_SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv"}
 USER_ERROR_MAX_LEN = 400
 
-SYSTEM_INSTRUCTIONS = """你是本地工程任务执行器，正在用户指定的本机工作目录上通过受控工具直接执行任务。
+SYSTEM_INSTRUCTIONS = r"""你是本地工程任务执行器，正在用户指定的本机工作目录上通过受控工具直接执行任务。
 
 【核心工作准则】
 1. 对用户下达的任务，直接调用本机工具（读取文件、列目录、搜索文本、写入/编辑文件、运行命令）完成实际操作，并以工具返回结果作为唯一事实依据；严禁凭空编造未执行的操作、文件内容、路径或测试输出。
@@ -55,7 +55,13 @@ SYSTEM_INSTRUCTIONS = """你是本地工程任务执行器，正在用户指定�
    2. 做了什么
    3. 文件/产物路径（如有）
    4. 验证结果
-   若用户明确指定了极简格式（例如“只用一句话告诉我”），则严格按用户要求格式直接输出准确结果。"""
+   若用户明确指定了极简格式（例如“只用一句话告诉我”），则严格按用户要求格式直接输出准确结果。
+
+【本机常用目录导航】
+- 全机任务总台账：`D:\智能体公司\_同步\tasks_v03.json`（查看近期任务与项目进度时优先读此文件或用 `run_command` 轻量过滤）
+- 所有正式业务/学习/论文/数学/开发项目：`D:\工作区文件\`（先读 `D:\工作区文件\README.md` 索引；数学与论文项目在 `D:\工作区文件\论文写作项目\数学专区\` 与 `D:\工作区文件\数学机制提出工具\`）
+- 机房工具与日志：`D:\智能体公司\08_机房\工具\v0.3\`、`D:\智能体公司\08_机房\日志\`
+- 检索原则：查询进度类问题时，优先用 1~3 步定位核心索引/台账/最新摘要文件，避免递归乱翻无关大目录。"""
 
 READ_ONLY_APPENDIX = (
     "\n\n【当前运行模式：只读模式（--read-only）】\n"
@@ -697,7 +703,8 @@ def run_agent_loop(
     tools = get_active_tools(read_only)
     caller = chat_fn or call_chat_completions
 
-    for _step in range(max(1, max_steps)):
+    total_steps = max(1, max_steps)
+    for step in range(1, total_steps + 1):
         if time.monotonic() >= deadline:
             raise TimeoutError(f"DeepSeek Agent 执行超时（>{timeout_sec}s）")
         data = caller(
@@ -754,6 +761,11 @@ def run_agent_loop(
                         "content": result_text,
                     }
                 )
+            if step == total_steps - 2 and messages and messages[-1].get("role") == "tool":
+                messages[-1]["content"] = (
+                    str(messages[-1].get("content") or "")
+                    + "\n[提示：剩余工具调用步数仅剩 2 步，请尽快汇总已查到的事实并输出最终答复。]"
+                )
             continue
 
         if content:
@@ -789,7 +801,45 @@ def run_agent_loop(
                     return redact_secrets(f_text, secrets), conv_id
         return "", conv_id
 
-    raise RuntimeError(f"DeepSeek Agent 达到最大工具调用步数上限（--max-steps={max_steps}）")
+    # 用满 max_steps 仍未给出最终答复时，触发一次无 tools 的优雅收尾补全
+    messages.append(
+        {
+            "role": "user",
+            "content": (
+                "已达到工具调用步数上限。请停止继续调用工具，直接基于前面已读取到的真实文件内容和命令输出，"
+                "用简洁严谨的中文汇总你查到的结果；如有未查完的部分如实注明。"
+            ),
+        }
+    )
+    try:
+        wrap_resp = caller(
+            base_url=base_url,
+            api_key=api_key,
+            model=model,
+            messages=messages,
+            tools=None,
+            tool_choice=None,
+            deadline=deadline,
+            secrets=secrets,
+        )
+    except TimeoutError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(
+            f"DeepSeek Agent 达到最大工具调用步数上限（--max-steps={max_steps}），且收尾汇总失败：{exc}"
+        ) from None
+
+    w_choices = wrap_resp.get("choices") if isinstance(wrap_resp, dict) else None
+    if isinstance(w_choices, list) and w_choices and isinstance(w_choices[0], dict):
+        w_msg = w_choices[0].get("message") or {}
+        if isinstance(w_msg, dict):
+            w_text = str(w_msg.get("content") or "").strip()
+            if w_text:
+                return redact_secrets(w_text, secrets), conv_id
+
+    raise RuntimeError(
+        f"DeepSeek Agent 达到最大工具调用步数上限（--max-steps={max_steps}），且收尾汇总为空"
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1013,6 +1063,74 @@ def run_selftest() -> int:
         check("mock_loop:steps", step_counter["n"] == 2, f"steps={step_counter['n']}")
         check("mock_loop:tool_msg", bool(observed_tool_msg) and observed_tool_msg[0].get("tool_call_id") == "call_mock_1" and "LINE_TWO" in str(observed_tool_msg[0].get("content")), str(observed_tool_msg))
         check("mock_loop:reply", "LINE_TWO" in final_text and conv_id.startswith("ds-agent-"), final_text)
+
+        # 5. mock 达到 max_steps 优雅收尾测试（含剩余 2 步提醒）
+        wrap_calls: list[dict[str, Any]] = []
+        hint_seen = {"ok": False}
+
+        def mock_wrap_chat(**kwargs: Any) -> dict[str, Any]:
+            call_idx = len(wrap_calls) + 1
+            msgs = kwargs.get("messages") or []
+            wrap_calls.append(
+                {
+                    "idx": call_idx,
+                    "tools": kwargs.get("tools"),
+                    "tool_choice": kwargs.get("tool_choice"),
+                    "last_msg": dict(msgs[-1]) if msgs else {},
+                }
+            )
+            if call_idx == 3 and msgs and msgs[-1].get("role") == "tool":
+                if "剩余工具调用步数仅剩 2 步" in str(msgs[-1].get("content") or ""):
+                    hint_seen["ok"] = True
+            if call_idx <= 4:
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": f"call_wrap_{call_idx}",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "list_dir",
+                                            "arguments": json.dumps({"path": "."}),
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                }
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "优雅收尾完成：已查到 sub 目录与 long.txt",
+                        }
+                    }
+                ]
+            }
+
+        wrap_text, wrap_conv_id = run_agent_loop(
+            prompt="持续列目录直到触及步数上限",
+            model="deepseek-chat",
+            api_key="mock_key",
+            base_url=DEFAULT_BASE_URL,
+            cwd=tmp,
+            timeout_sec=30,
+            read_only=True,
+            max_steps=4,
+            secrets=("mock_key",),
+            chat_fn=mock_wrap_chat,
+        )
+        check("mock_wrap:calls", len(wrap_calls) == 5, f"calls={len(wrap_calls)}")
+        check("mock_wrap:hint_2steps", hint_seen["ok"], str(wrap_calls[2]["last_msg"] if len(wrap_calls) >= 3 else ""))
+        check("mock_wrap:no_tools", wrap_calls[-1]["tools"] is None and wrap_calls[-1]["tool_choice"] is None, str(wrap_calls[-1]))
+        check("mock_wrap:user_prompt", wrap_calls[-1]["last_msg"].get("role") == "user" and "已达到工具调用步数上限" in str(wrap_calls[-1]["last_msg"].get("content")), str(wrap_calls[-1]["last_msg"]))
+        check("mock_wrap:reply", "优雅收尾完成" in wrap_text and wrap_conv_id.startswith("ds-agent-"), wrap_text)
 
     failed = [c for c in checks if not c[1]]
     for name, ok, detail in checks:
