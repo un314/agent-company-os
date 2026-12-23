@@ -37,6 +37,13 @@ if ($Name) {
     $Repo = $p.upstream
     if ($p.dir) { $dirName = $p.dir }
 }
+elseif ($Repo) {
+    $trimmedRepo = $Repo.Trim().Trim('/')
+    if ($trimmedRepo) {
+        $dirName = ($trimmedRepo -split '/')[-1] -replace '\.git$', ''
+    }
+    if (-not $dirName) { throw "无法从 -Repo 解析目录名：$Repo" }
+}
 
 # 体积保护：超过 200MB 需要 -Force
 try {
