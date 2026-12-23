@@ -1105,8 +1105,8 @@ def _infer_task_risk(task_body: str) -> str:
 
 def _resolve_task_backend(cfg: dict[str, Any] | None = None) -> str:
     config = cfg if isinstance(cfg, dict) else {}
-    raw = str(config.get("feishu_task_backend") or "deepseek").strip().lower()
-    return raw if raw in ("deepseek", "antigravity_sdk") else "deepseek"
+    raw = str(config.get("feishu_task_backend") or "relay").strip().lower()
+    return raw if raw in ("relay", "deepseek", "antigravity_sdk") else "relay"
 
 
 def _resolve_chat_backend(cfg: dict[str, Any] | None = None) -> str:
@@ -1116,6 +1116,8 @@ def _resolve_chat_backend(cfg: dict[str, Any] | None = None) -> str:
 
 
 def _backend_display_name(backend: str) -> str:
+    if backend == "relay":
+        return "纯传话派单（桌面AI接管）"
     return "DeepSeek Agent" if backend == "deepseek" else "Antigravity SDK"
 
 
@@ -1138,6 +1140,8 @@ def _redact_dual_secrets(text: str, cfg: dict[str, Any] | None = None) -> str:
 def _sdk_worker_available(cfg: dict[str, Any] | None = None) -> bool:
     config = cfg if cfg is not None else load_config()
     backend = _resolve_task_backend(config)
+    if backend == "relay":
+        return False
     if backend == "deepseek":
         return (TOOL_DIR / "deepseek_agent_worker.py").is_file() and bool(_resolve_deepseek_api_key(config))
     return (TOOL_DIR / "antigravity_sdk_worker.py").is_file()
